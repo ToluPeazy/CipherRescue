@@ -30,6 +30,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from .credentials import KeyMaterial, SecureBuffer, as_secure_buffer
+
 
 class Authority(StrEnum):
     DEVICE_OWNER = "device_owner"
@@ -68,13 +70,13 @@ class LogEntry:
         """Recompute SHA-256 over the canonical serialisation."""
         return hashlib.sha256(self._raw_json().encode()).hexdigest()
 
-    def set_mac(self, session_key: bytes) -> None:
+    def set_mac(self, session_key: bytes | bytearray) -> None:
         """Compute and set HMAC_K(entry_hash). Called by AuditLog._append()."""
         self.mac = _hmac.new(
             session_key, self.entry_hash.encode(), hashlib.sha256
         ).hexdigest()
 
-    def verify_mac(self, session_key: bytes) -> bool:
+    def verify_mac(self, session_key: bytes | bytearray) -> bool:
         """Return True iff HMAC_K(entry_hash) matches the stored mac."""
         expected = _hmac.new(
             session_key, self.entry_hash.encode(), hashlib.sha256
@@ -90,8 +92,11 @@ class AuditLog:
     (Definition 3.1). verify_chain() checks hash linkage, payload integrity,
     and MAC — the chain is not regeneratable without K.
 
-    session_key must be a non-empty bytes value. An empty key would reduce
-    the HMAC to a publicly reproducible value, allowing full log forgery (F-02).
+    session_key must be non-empty. An empty key would reduce the HMAC to a
+    publicly reproducible value, allowing full log forgery (F-02).
+
+    When session_key is a SecureBuffer the log holds a reference to it, not a
+    copy, so zeroing the session keys also disables this log (C-01).
     """
 
     GENESIS_HASH = "0" * 64
@@ -100,16 +105,16 @@ class AuditLog:
         self,
         session_id: str,
         authority: Authority,
-        session_key: bytes,
+        session_key: KeyMaterial,
     ) -> None:
-        if not session_key:
+        if len(session_key) == 0:
             raise ValueError(
                 "session_key must be a non-empty bytes value. "
                 "An empty key makes the HMAC publicly reproducible."
             )
         self.session_id = session_id
         self.authority = authority
-        self._session_key = session_key
+        self._key: SecureBuffer = as_secure_buffer(session_key)
         self._entries: list[LogEntry] = []
         self._lock = threading.Lock()
         self._append(
@@ -130,7 +135,7 @@ class AuditLog:
                 payload=payload,
                 prev_hash=prev,
             )
-            entry.set_mac(self._session_key)
+            entry.set_mac(self._key.raw)
             self._entries.append(entry)
             return entry
 
@@ -175,7 +180,7 @@ class AuditLog:
                 return False
             if entry.recompute_hash() != entry.entry_hash:
                 return False
-            if not entry.verify_mac(self._session_key):
+            if not entry.verify_mac(self._key.raw):
                 return False
         return True
 

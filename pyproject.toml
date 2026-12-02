@@ -16,7 +16,7 @@ classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Intended Audience :: System Administrators",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+    "License :: OSI Approved :: Apache Software License",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
@@ -56,12 +56,12 @@ dev = [
 ]
 
 [project.scripts]
-cipherrescue = "cipherrescue.tui.app:main"
+cipherrescue = "cipherrescue.tui:main"
 
 [project.urls]
-Homepage = "https://github.com/YOUR_USERNAME/cipherrescue"
-"Bug Tracker" = "https://github.com/YOUR_USERNAME/cipherrescue/issues"
-Documentation = "https://github.com/YOUR_USERNAME/cipherrescue/tree/main/docs"
+Homepage = "https://github.com/ToluPeazy/CipherRescue"
+"Bug Tracker" = "https://github.com/ToluPeazy/CipherRescue/issues"
+Documentation = "https://github.com/ToluPeazy/CipherRescue/tree/main/docs"
 
 # ── Setuptools package discovery ───────────────────────────────────────────────
 [tool.setuptools.packages.find]
