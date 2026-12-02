@@ -17,11 +17,13 @@ import pytest
 from cipherrescue.orchestration import (
     InvalidTransitionError,
     MissingBackupTokenError,
+    Orchestrator,
     SessionContext,
     SessionState,
 )
 from cipherrescue.safety.audit_log import Authority
 from cipherrescue.safety.backup_manager import BackupManager
+from cipherrescue.safety.credentials import ZeroedBufferError
 from cipherrescue.safety.write_blocker import WriteBlocker
 
 
@@ -90,11 +92,13 @@ class TestMissingBackupToken:
 
 
 class TestFullPath:
-    def test_full_legitimate_path(self) -> None:
+    def test_full_legitimate_path(self, tmp_path) -> None:
         ctx = SessionContext(Authority.DEVICE_OWNER)
 
-        blocker = WriteBlocker(session_key=ctx.session_key)
-        manager = BackupManager(blocker, ctx.session_key, ctx.session_id)
+        blocker = WriteBlocker(session_key=ctx.token_key)
+        manager = BackupManager(blocker, ctx.token_key, ctx.session_id)
+        backup = tmp_path / "sda.img"
+        backup.write_bytes(b"image")
 
         ctx.transition(SessionState.ENUMERATE)
         ctx.transition(SessionState.DETECT)
@@ -104,7 +108,7 @@ class TestFullPath:
         ctx.transition(SessionState.CONFIRM)
 
         # Wire backup_token (as orchestrator would after BackupManager)
-        ctx.backup_token = manager.create_backup("/dev/sda", "a" * 64)
+        ctx.backup_token = manager._mint_token("/dev/sda", str(backup))
 
         ctx.transition(SessionState.EXECUTE)
         ctx.transition(SessionState.REPORT)
@@ -212,3 +216,32 @@ class TestAuditLogOnRejection:
         entries = json.loads(ctx.audit_log.export_json())
         rejected = [e for e in entries if e["event_type"] == "REJECTED_TRANSITION"]
         assert len(rejected) >= 1
+
+
+class TestKeyZeroing:
+    """C-01: after zero_key() no CipherRescue component can use the keys."""
+
+    def test_abort_zeroes_every_holder(self, tmp_path) -> None:
+        orch = Orchestrator()
+        ctx = orch.start_session(Authority.DEVICE_OWNER)
+        blocker = WriteBlocker(session_key=ctx.token_key)
+        manager = BackupManager(blocker, ctx.token_key, ctx.session_id)
+        backup = tmp_path / "sda.img"
+        backup.write_bytes(b"image")
+        token = manager._mint_token("/dev/sda", str(backup))
+
+        orch.abort("test")
+
+        assert ctx.keys.is_zeroed
+        assert ctx.audit_log._key.is_zeroed
+        assert blocker._key.is_zeroed
+        assert manager._key.is_zeroed
+        # Components share buffers rather than holding copies.
+        assert ctx.audit_log._key is ctx.keys.audit
+        assert blocker._key is ctx.keys.token
+        with pytest.raises(ZeroedBufferError):
+            blocker.write_gate("/dev/sda", token)
+
+    def test_audit_and_token_keys_differ(self) -> None:
+        ctx = SessionContext(Authority.DEVICE_OWNER)
+        assert ctx.keys.audit.raw != ctx.keys.token.raw

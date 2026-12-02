@@ -40,9 +40,8 @@ class AuthToken:
     Issued by SchemePlugin.authenticate().  Required for any action that
     reads key material or modifies the device.
 
-    Status: credential zeroing (mlock + ctypes.memset per spec §7.2)
-    is not yet implemented.  Scheduled for Phase 1 implementation.
-    Tracked in GitHub issue: CipherRescue Phase 1 — credential zeroing.
+    Credentials used to obtain this token should be held in a
+    safety.credentials.SecureBuffer and zeroed after authenticate() returns.
     """
 
     scheme: str

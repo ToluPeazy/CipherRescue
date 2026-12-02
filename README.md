@@ -2,9 +2,9 @@
 
 *SCPR-Based Bootable FDE Recovery and Diagnostic Framework*
 
-[![CI](https://github.com/ToluPeazy/cipherrescue/actions/workflows/ci.yml/badge.svg)](https://github.com/ToluPeazy/cipherrescue/actions)
+[![CI](https://github.com/ToluPeazy/CipherRescue/actions/workflows/ci.yml/badge.svg)](https://github.com/ToluPeazy/CipherRescue/actions)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
-[![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)](https://www.python.org)
+[![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)](https://www.python.org)
 [![ORCID](https://img.shields.io/badge/ORCID-0000--0001--7186--1092-green)](https://orcid.org/0000-0001-7186-1092)
 
 ---
@@ -16,9 +16,14 @@ Encryption (FDE) failures. It applies the **Set Covering Problem with Reasons (S
 as a formal optimisation method to identify the minimal set of root-cause reasons
 sufficient to explain a given pattern of observed failure signals on an encrypted drive.
 
-The system boots independently of the host OS, detects the encryption scheme in use
-(BitLocker, LUKS1/2, VeraCrypt, Opal SED), performs non-destructive diagnostics, and
-guides operators through evidence-grade recovery workflows with a full audit trail.
+The planned system boots independently of the host OS, detects the encryption scheme
+in use (BitLocker, LUKS1/2, VeraCrypt, Opal SED), performs non-destructive diagnostics,
+and guides operators through recovery workflows with a tamper-evident audit trail.
+CipherRescue never bypasses encryption: every recovery step needs the owner's
+passphrase, recovery key or other valid credential.
+
+CipherRescue is pre-alpha research software. It has not been validated for
+evidential (forensic) use.
 
 ---
 
@@ -32,20 +37,20 @@ expertise and vendor-specific tooling.
 
 ---
 
-## Features
+## Features and status
 
-- **SCPR Diagnostic Engine** — applies Set Covering Problem with Reasons for root-cause
-  optimisation across observed failure signals
-- **Bootable ISO** — Alpine Linux-based live image; boots from USB or CD on any x86-64
-  machine, independent of the compromised OS
-- **Multi-Scheme Support** — BitLocker, LUKS1, LUKS2, VeraCrypt, Opal SED
-- **Safety-First Architecture** — write-blocking, mandatory backup before any write
-  operation, and HMAC-chained audit logs
-- **ILP Solver** — exact optimality-certifying solution via HiGHS branch-and-bound
-- **Beasley Reduction** — structural preprocessing to reduce instance complexity before
-  solving
-- **Evidence-Grade Audit Trail** — signed JSON audit log exportable for corporate
-  incident response
+| Component | Status |
+|-----------|--------|
+| **SCPR diagnostic engine**: LP relaxation and exact ILP (SciPy `linprog`, HiGHS), with Beasley structural reduction | Implemented and tested |
+| **Stream 1 synthetic instance generator**: synthetic device profiles with known ground-truth failure modes | Implemented and tested; benchmark runs not yet done |
+| **Safety layer**: single-use, time-bound backup tokens; backup re-hashed at write time; ddrescue backups accepted only when the mapfile shows every byte recovered | Implemented and tested |
+| **Audit log**: hash-chained, HMAC-keyed with an HKDF subkey | In memory only; persistent storage and DFXML export planned |
+| **Credential handling**: mlock-backed buffers, session keys zeroed on abort | Implemented and tested |
+| **Session state machine** | Implemented and tested |
+| **Scheme plugins** (BitLocker, LUKS1/2, VeraCrypt, Opal SED) | LUKS2 stub only |
+| **Scheme detection** (ONNX model) | Not yet tested |
+| **Bootable Alpine ISO** | Planned |
+| **Terminal UI** | Planned; the `cipherrescue` command is a placeholder |
 
 ---
 
@@ -53,15 +58,24 @@ expertise and vendor-specific tooling.
 
 ```bash
 # Clone the repository
-git clone https://github.com/ToluPeazy/cipherrescue.git
-cd cipherrescue
+git clone https://github.com/ToluPeazy/CipherRescue.git
+cd CipherRescue
 
 # Create virtual environment
 python -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
 
-# Install with dev dependencies
-pip install -e ".[dev]"
+# Install the pinned, hash-checked dependencies, then the package itself
+pip install --require-hashes -r requirements-dev.lock
+pip install --no-deps -e .
+```
+
+`requirements.lock` (runtime) and `requirements-dev.lock` (runtime plus dev tools)
+are generated from `pyproject.toml`. After changing dependencies, regenerate them:
+
+```bash
+uv pip compile pyproject.toml --universal --python-version 3.11 --generate-hashes -o requirements.lock
+uv pip compile pyproject.toml --extra dev --universal --python-version 3.11 --generate-hashes -o requirements-dev.lock
 ```
 
 ---
@@ -69,10 +83,12 @@ pip install -e ".[dev]"
 ## Quick Start
 
 ```python
-from cipherrescue.scpr import SCPRSolver, load_benchmark_instance
+from cipherrescue.scpr import SCPRSolver
+from cipherrescue.scpr.file_handler import load_pkl_instance
 
-# Load a benchmark instance
-instance = load_benchmark_instance("path/to/instance.pkl")
+# Load a thesis benchmark instance (.pkl). For the numeric or CDCAC text
+# formats use cipherrescue.scpr.load_benchmark_instance(path, fmt=...).
+instance = load_pkl_instance("path/to/SCPR_Data_1.pkl")
 
 # Run the SCPR diagnostic engine
 solver = SCPRSolver()
@@ -109,7 +125,7 @@ pytest tests/unit/            # Unit tests only
 pytest --cov=src/cipherrescue # With coverage report
 ```
 
-CI runs on Python 3.11 and 3.12 on every push.
+CI runs on Python 3.11, 3.12 and 3.13 on every push.
 
 ---
 
@@ -122,7 +138,7 @@ If you use CipherRescue in your research, please cite:
   author  = {Babatunde, Abiola Tolulope},
   title   = {CipherRescue: SCPR-Based Cryptographic Storage Failure Diagnosis System},
   year    = {2026},
-  url     = {https://github.com/ToluPeazy/cipherrescue},
+  url     = {https://github.com/ToluPeazy/CipherRescue},
   license = {Apache-2.0},
   orcid   = {https://orcid.org/0000-0001-7186-1092}
 }

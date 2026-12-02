@@ -6,16 +6,18 @@ Thank you for your interest in contributing.
 
 Please read [SECURITY.md](SECURITY.md) before contributing any
 security-sensitive code. All contributors must agree that their
-contributions are licensed under GPL-3.0.
+contributions are licensed under the Apache License 2.0
+(see [LICENSE](LICENSE)).
 
 ## Development Setup
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/cipherrescue.git
-cd cipherrescue
+git clone https://github.com/ToluPeazy/CipherRescue.git
+cd CipherRescue
 python -m venv .venv
 source .venv/bin/activate
-pip install -e ".[dev]"
+pip install --require-hashes -r requirements-dev.lock
+pip install --no-deps -e .
 ```
 
 Verify the baseline passes:
@@ -23,6 +25,7 @@ Verify the baseline passes:
 ```bash
 pytest tests/ -v
 ruff check src/ tests/
+mypy src/
 ```
 
 ## Contribution Areas
@@ -34,8 +37,9 @@ right now, in priority order:
    SMART attribute parsing, entropy sampling, header signature checks.
    Pure Python, no special hardware required for unit testing.
 
-2. **Layer 3 — BackupManager** (`src/cipherrescue/safety/`)
-   `dd`/`ddrescue` wrapper, SHA-256 verification, BackupToken issuance.
+2. **Layer 3 — Safety layer** (`src/cipherrescue/safety/`)
+   Audit-log persistence and DFXML export; integration tests for the
+   ddrescue backup path against images with deliberate bad sectors.
 
 3. **Layer 4 — Plugins** (`src/cipherrescue/plugins/`)
    Concrete implementations of `LUKS2Plugin`, `BitLockerPlugin`,

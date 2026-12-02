@@ -12,6 +12,7 @@ import json
 import pytest
 
 from cipherrescue.safety.audit_log import AuditLog, Authority
+from cipherrescue.safety.credentials import SecureBuffer, ZeroedBufferError
 
 SESSION_KEY = b"test-key-32-bytes-padded-xxxxxxx"
 
@@ -111,7 +112,7 @@ class TestAuditLogHMAC:
         log.log_state_transition("INIT", "ENUMERATE")
 
         # Swap to a different key and re-verify
-        log._session_key = b"key-B" + b"\x00" * 27
+        log._key = SecureBuffer(b"key-B" + b"\x00" * 27)
         assert log.verify_chain() is False
 
     def test_rejected_transition_logged(self):
@@ -145,3 +146,20 @@ class TestAuditLogHMAC:
         """session_key is now a required argument with no default."""
         with pytest.raises(TypeError):
             AuditLog("s1", Authority.DEVICE_OWNER)  # type: ignore[call-arg]
+
+
+class TestKeyReference:
+    """C-01: the log holds a reference to the session subkey, not a copy."""
+
+    def test_log_unusable_after_key_zeroed(self):
+        key = SecureBuffer(SESSION_KEY)
+        log = AuditLog("s1", Authority.DEVICE_OWNER, session_key=key)
+        key.zero()
+        with pytest.raises(ZeroedBufferError):
+            log.log_state_transition("A", "B")
+
+    def test_zeroed_key_rejected_at_construction(self):
+        key = SecureBuffer(SESSION_KEY)
+        key.zero()
+        with pytest.raises(ValueError):
+            AuditLog("s1", Authority.DEVICE_OWNER, session_key=key)

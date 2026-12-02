@@ -22,12 +22,11 @@ Reference: spec §6 (Layer 6 — Orchestration Engine), Theorem 6.1
 from __future__ import annotations
 
 import logging
-import os
 import uuid
 from enum import Enum, auto
 
 from ..safety.audit_log import AuditLog, Authority
-from ..safety.credentials import SecureBuffer
+from ..safety.credentials import SecureBuffer, SessionKeys
 
 logger = logging.getLogger(__name__)
 
@@ -92,12 +91,13 @@ class SessionContext:
 
     def __init__(self, authority: Authority) -> None:
         self.session_id = str(uuid.uuid4())
-        # Session key is mlock-backed and zeroed on abort (F-06).
-        self._session_key_buf: SecureBuffer = SecureBuffer(os.urandom(32))
+        # Master key plus HKDF subkeys, mlock-backed and zeroed on abort
+        # (F-06, C-01). Components hold references, never copies.
+        self.keys = SessionKeys(self.session_id)
         self.state = SessionState.INIT
         self.device_path: str = ""
         self.audit_log = AuditLog(
-            self.session_id, authority, session_key=self._session_key_buf.value
+            self.session_id, authority, session_key=self.keys.audit
         )
         self.diagnosis = None
         self.auth_token = None
@@ -106,13 +106,13 @@ class SessionContext:
         self._auth_attempts: int = 0
 
     @property
-    def session_key(self) -> bytes:
-        """Return the session key bytes. Empty after zero_key() is called."""
-        return self._session_key_buf.value
+    def token_key(self) -> SecureBuffer:
+        """Subkey for BackupToken MACs; pass to WriteBlocker and BackupManager."""
+        return self.keys.token
 
     def zero_key(self) -> None:
-        """Explicitly zero the session key. Called by Orchestrator.abort()."""
-        self._session_key_buf.zero()
+        """Zero the master key and every subkey. Called by Orchestrator.abort()."""
+        self.keys.zero_all()
 
     def transition(self, target: SessionState) -> None:
         """
@@ -144,7 +144,7 @@ class SessionContext:
             self.audit_log.log_rejected_transition(self.state.name, target.name)
             raise MissingBackupTokenError(
                 "Cannot transition to EXECUTE: backup_token is None. "
-                "BackupManager.create_backup() must complete before execution."
+                "A verified backup must complete before execution."
             )
 
         # AUTH → DETECT is the auth-failure path; enforce rate limit (F-09).

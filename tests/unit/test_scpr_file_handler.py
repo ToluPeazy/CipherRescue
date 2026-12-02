@@ -4,9 +4,12 @@ Unit tests — Layer 5: file handler (SCPR_File_Handler port).
 
 from __future__ import annotations
 
+import pytest
+
 from cipherrescue.scpr.file_handler import (
     SCPR_reader,
     SCPR_reader_CDCAC,
+    SCPR_reader_pkl,
     to_scpr_instance,
 )
 
@@ -103,3 +106,39 @@ class TestToSCPRInstance:
         U, R, E = [1, 2], [1, 2], [[[1], [1]], [[2], [2]]]
         inst = to_scpr_instance(U, R, E)
         assert inst.is_feasible()
+
+
+class TestPickleReader:
+    """C-08: .pkl loading must not execute code."""
+
+    def test_reads_plain_int_lists(self, tmp_path):
+        import pickle
+
+        f = tmp_path / "inst.pkl"
+        f.write_bytes(pickle.dumps([[1, 2], [1, 2], [[[1], [1]], [[2], [2]]]]))
+        U, R, E = SCPR_reader_pkl(f)
+        assert U == [1, 2]
+        assert E == [[[1], [1]], [[2], [2]]]
+
+    def test_rejects_pickle_that_imports_a_callable(self, tmp_path):
+        import pickle
+
+        marker = tmp_path / "pwned"
+
+        class Exploit:
+            def __reduce__(self):
+                return (open, (str(marker), "w"))
+
+        f = tmp_path / "evil.pkl"
+        f.write_bytes(pickle.dumps(Exploit()))
+        with pytest.raises(pickle.UnpicklingError, match="Refusing to load global"):
+            SCPR_reader_pkl(f)
+        assert not marker.exists()
+
+    def test_rejects_wrong_shape(self, tmp_path):
+        import pickle
+
+        f = tmp_path / "bad.pkl"
+        f.write_bytes(pickle.dumps([["a"], [1], []]))
+        with pytest.raises(ValueError, match="list of integers"):
+            SCPR_reader_pkl(f)

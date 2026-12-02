@@ -32,7 +32,9 @@ from __future__ import annotations
 
 import ast
 import logging
+import pickle
 from pathlib import Path
+from typing import Any
 
 from .types import CoveringPair, Reason, SCPRInstance, Signal
 
@@ -162,15 +164,42 @@ def load_benchmark_instance(
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+class _DataOnlyUnpickler(pickle.Unpickler):
+    """Unpickler that refuses every global, so no callable can be loaded.
+
+    Plain containers of ints (lists, tuples, sets, dicts) need no globals,
+    which is all the thesis .pkl files hold. Any pickle that tries to import
+    a class or function (the code-execution path, CWE-502) is rejected.
+    """
+
+    def find_class(self, module: str, name: str) -> Any:
+        raise pickle.UnpicklingError(
+            f"Refusing to load global {module}.{name} from a data file."
+        )
+
+    def persistent_load(self, pid: Any) -> Any:
+        raise pickle.UnpicklingError("Persistent IDs are not allowed.")
+
+
+def _check_int_list(value, what):
+    if not isinstance(value, (list, tuple)) or not all(
+        isinstance(v, int) and not isinstance(v, bool) for v in value
+    ):
+        raise ValueError(f"{what} must be a list of integers")
+    return list(value)
+
+
 def SCPR_reader_pkl(file_name) -> tuple[list, list, list]:
     """
-    Read a thesis benchmark .pkl file.
+    Read a thesis benchmark .pkl file without executing code.
 
     The pkl format stores a 3-element list [U, R, E] where U, R are integer
     lists and E is a list of [universe_subset, reason_subset] integer pairs.
 
     This format is used by the Babatunde (2025) PhD thesis benchmark dataset
-    (SCPR_Data_N.pkl files).
+    (SCPR_Data_N.pkl files). Loading uses _DataOnlyUnpickler, which rejects
+    any pickle that references a class or function (audit C-08), and the
+    result is type-checked before use.
 
     Args:
         file_name: Path to the .pkl file.
@@ -178,16 +207,28 @@ def SCPR_reader_pkl(file_name) -> tuple[list, list, list]:
     Returns:
         (U, R, E) — integer lists.
     """
-    import pickle
-
     with open(file_name, "rb") as f:
-        data = pickle.load(f)
+        data = _DataOnlyUnpickler(f).load()  # noqa: S301 — globals refused
     if not (isinstance(data, (list, tuple)) and len(data) >= 3):
         raise ValueError(
             f"Expected pkl to contain [U, R, E], got {type(data).__name__} "
             f"with len={len(data) if hasattr(data, '__len__') else '?'}"
         )
-    return list(data[0]), list(data[1]), [list(e) for e in data[2]]
+    U = _check_int_list(data[0], "U")
+    R = _check_int_list(data[1], "R")
+    if not isinstance(data[2], (list, tuple)):
+        raise ValueError("E must be a list of [A_i, R_i] pairs")
+    E = []
+    for i, pair in enumerate(data[2]):
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            raise ValueError(f"E[{i}] must be a pair [A_i, R_i]")
+        E.append(
+            [
+                _check_int_list(pair[0], f"E[{i}][0]"),
+                _check_int_list(pair[1], f"E[{i}][1]"),
+            ]
+        )
+    return U, R, E
 
 
 def load_pkl_instance(file_name, costs=None):

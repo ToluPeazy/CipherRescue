@@ -8,8 +8,8 @@ authors:
 title: "CipherRescue: SCPR-Based Cryptographic Storage Failure Diagnosis System"
 version: 1.0.0
 date-released: 2026-03-11
-url: "https://github.com/ToluPeazy/cipherrescue"
-repository-code: "https://github.com/ToluPeazy/cipherrescue"
+url: "https://github.com/ToluPeazy/CipherRescue"
+repository-code: "https://github.com/ToluPeazy/CipherRescue"
 license: Apache-2.0
 keywords:
   - cryptography
@@ -26,7 +26,7 @@ preferred-citation:
       orcid: https://orcid.org/0000-0001-7186-1092
   title: "CipherRescue: SCPR-Based Cryptographic Storage Failure Diagnosis System"
   year: 2026
-  url: "https://github.com/ToluPeazy/cipherrescue"
+  url: "https://github.com/ToluPeazy/CipherRescue"
 references:
   - type: article
     authors:
