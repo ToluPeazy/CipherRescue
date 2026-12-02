@@ -108,7 +108,7 @@ class TestFullPath:
         ctx.transition(SessionState.CONFIRM)
 
         # Wire backup_token (as orchestrator would after BackupManager)
-        ctx.backup_token = manager.create_backup("/dev/sda", str(backup))
+        ctx.backup_token = manager._mint_token("/dev/sda", str(backup))
 
         ctx.transition(SessionState.EXECUTE)
         ctx.transition(SessionState.REPORT)
@@ -228,7 +228,7 @@ class TestKeyZeroing:
         manager = BackupManager(blocker, ctx.token_key, ctx.session_id)
         backup = tmp_path / "sda.img"
         backup.write_bytes(b"image")
-        token = manager.create_backup("/dev/sda", str(backup))
+        token = manager._mint_token("/dev/sda", str(backup))
 
         orch.abort("test")
 

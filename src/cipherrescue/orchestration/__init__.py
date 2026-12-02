@@ -144,7 +144,7 @@ class SessionContext:
             self.audit_log.log_rejected_transition(self.state.name, target.name)
             raise MissingBackupTokenError(
                 "Cannot transition to EXECUTE: backup_token is None. "
-                "BackupManager.create_backup() must complete before execution."
+                "A verified backup must complete before execution."
             )
 
         # AUTH → DETECT is the auth-failure path; enforce rate limit (F-09).

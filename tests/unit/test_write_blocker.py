@@ -6,6 +6,7 @@ Verifies that:
   - A token issued for device A is rejected when presented for device B.
   - A token whose HMAC is recomputed under a different key is rejected.
   - A legitimately issued token passes write_gate() exactly once (C-02).
+  - No public route mints a token for an unverified file.
   - Expired and future-dated tokens are rejected (C-02).
   - A backup altered or deleted after minting blocks the write (C-03).
 """
@@ -98,14 +99,14 @@ class TestWriteBlockerDeviceMismatch:
     def test_token_device_a_rejected_for_device_b(
         self, blocker: WriteBlocker, manager: BackupManager, backup_file: Path
     ) -> None:
-        token_a = manager.create_backup(DEVICE_A, str(backup_file))
+        token_a = manager._mint_token(DEVICE_A, str(backup_file))
         with pytest.raises(ValueError, match="does not match"):
             blocker.write_gate(DEVICE_B, token_a)
 
     def test_token_device_a_accepted_for_device_a(
         self, blocker: WriteBlocker, manager: BackupManager, backup_file: Path
     ) -> None:
-        token_a = manager.create_backup(DEVICE_A, str(backup_file))
+        token_a = manager._mint_token(DEVICE_A, str(backup_file))
         blocker.write_gate(DEVICE_A, token_a)
 
 
@@ -113,7 +114,7 @@ class TestWriteBlockerWrongSessionKey:
     def test_wrong_session_key_rejected(
         self, manager: BackupManager, backup_file: Path
     ) -> None:
-        token = manager.create_backup(DEVICE_A, str(backup_file))
+        token = manager._mint_token(DEVICE_A, str(backup_file))
         other_blocker = WriteBlocker(session_key=b"different-key-32-bytes-paddingg!")
         other_blocker.register_token(token)
         with pytest.raises(PermissionError, match="HMAC verification failed"):
@@ -124,7 +125,7 @@ class TestWriteBlockerLegitimateFlow:
     def test_legitimate_token_accepted(
         self, blocker: WriteBlocker, manager: BackupManager, backup_file: Path
     ) -> None:
-        token = manager.create_backup(DEVICE_A, str(backup_file))
+        token = manager._mint_token(DEVICE_A, str(backup_file))
         blocker.write_gate(DEVICE_A, token)
 
     def test_is_write_permitted_false_before_backup(
@@ -135,20 +136,20 @@ class TestWriteBlockerLegitimateFlow:
     def test_is_write_permitted_true_after_backup(
         self, blocker: WriteBlocker, manager: BackupManager, backup_file: Path
     ) -> None:
-        manager.create_backup(DEVICE_A, str(backup_file))
+        manager._mint_token(DEVICE_A, str(backup_file))
         assert blocker.is_write_permitted(DEVICE_A) is True
 
     def test_is_write_permitted_per_device(
         self, blocker: WriteBlocker, manager: BackupManager, backup_file: Path
     ) -> None:
-        manager.create_backup(DEVICE_A, str(backup_file))
+        manager._mint_token(DEVICE_A, str(backup_file))
         assert blocker.is_write_permitted(DEVICE_A) is True
         assert blocker.is_write_permitted(DEVICE_B) is False
 
     def test_digest_computed_from_file_not_caller(
         self, manager: BackupManager, backup_file: Path
     ) -> None:
-        token = manager.create_backup(DEVICE_A, str(backup_file))
+        token = manager._mint_token(DEVICE_A, str(backup_file))
         assert token.backup_sha256 == _sha(BACKUP_BYTES)
 
 
@@ -158,7 +159,7 @@ class TestSingleUseAndLifetime:
     def test_token_cannot_be_replayed(
         self, blocker: WriteBlocker, manager: BackupManager, backup_file: Path
     ) -> None:
-        token = manager.create_backup(DEVICE_A, str(backup_file))
+        token = manager._mint_token(DEVICE_A, str(backup_file))
         blocker.write_gate(DEVICE_A, token)
         with pytest.raises(PermissionError, match="No registered backup token"):
             blocker.write_gate(DEVICE_A, token)
@@ -171,7 +172,7 @@ class TestSingleUseAndLifetime:
         backup_file: Path,
         clock: FakeClock,
     ) -> None:
-        token = manager.create_backup(DEVICE_A, str(backup_file))
+        token = manager._mint_token(DEVICE_A, str(backup_file))
         clock.now += 31 * 60
         assert blocker.is_write_permitted(DEVICE_A) is False
         with pytest.raises(PermissionError, match="expired"):
@@ -186,7 +187,7 @@ class TestSingleUseAndLifetime:
         backup_file: Path,
         clock: FakeClock,
     ) -> None:
-        token = manager.create_backup(DEVICE_A, str(backup_file))
+        token = manager._mint_token(DEVICE_A, str(backup_file))
         clock.now += 29 * 60
         blocker.write_gate(DEVICE_A, token)
 
@@ -212,7 +213,7 @@ class TestBackupReverifiedAtWrite:
     def test_modified_backup_blocks_write(
         self, blocker: WriteBlocker, manager: BackupManager, backup_file: Path
     ) -> None:
-        token = manager.create_backup(DEVICE_A, str(backup_file))
+        token = manager._mint_token(DEVICE_A, str(backup_file))
         backup_file.write_bytes(BACKUP_BYTES + b"tampered")
         with pytest.raises(PermissionError, match="has changed"):
             blocker.write_gate(DEVICE_A, token)
@@ -221,7 +222,7 @@ class TestBackupReverifiedAtWrite:
     def test_deleted_backup_blocks_write(
         self, blocker: WriteBlocker, manager: BackupManager, backup_file: Path
     ) -> None:
-        token = manager.create_backup(DEVICE_A, str(backup_file))
+        token = manager._mint_token(DEVICE_A, str(backup_file))
         backup_file.unlink()
         with pytest.raises(PermissionError, match="missing or unreadable"):
             blocker.write_gate(DEVICE_A, token)
@@ -233,7 +234,7 @@ class TestBackupReverifiedAtWrite:
         backup_file: Path,
         tmp_path: Path,
     ) -> None:
-        token = manager.create_backup(DEVICE_A, str(backup_file))
+        token = manager._mint_token(DEVICE_A, str(backup_file))
         decoy = tmp_path / "decoy.img"
         decoy.write_bytes(BACKUP_BYTES)
         swapped = BackupToken(
@@ -253,7 +254,7 @@ class TestTokenIdentityCheck:
     def test_different_valid_token_rejected(
         self, blocker: WriteBlocker, manager: BackupManager, backup_file: Path
     ) -> None:
-        manager.create_backup(DEVICE_A, str(backup_file))
+        manager._mint_token(DEVICE_A, str(backup_file))
         t2 = BackupToken.create_signed(
             session_key=SESSION_KEY,
             session_id=SESSION_ID,
@@ -266,27 +267,18 @@ class TestTokenIdentityCheck:
             blocker.write_gate(DEVICE_A, t2)
 
 
-class TestDevicePathValidation:
-    def test_non_dev_path_rejected(
-        self, manager: BackupManager, backup_file: Path
-    ) -> None:
-        with pytest.raises(ValueError, match="Invalid device path"):
-            manager.create_backup("/etc/passwd", str(backup_file))
+class TestNoUnverifiedMinting:
+    """Graphify review: no public route may mint a token for an arbitrary file."""
 
-    def test_relative_path_rejected(
-        self, manager: BackupManager, backup_file: Path
-    ) -> None:
-        with pytest.raises(ValueError, match="Invalid device path"):
-            manager.create_backup("dev/sda", str(backup_file))
+    def test_public_create_backup_is_gone(self, manager: BackupManager) -> None:
+        assert not hasattr(manager, "create_backup")
 
-    def test_valid_dev_path_accepted(
-        self, manager: BackupManager, backup_file: Path
-    ) -> None:
-        token = manager.create_backup(DEVICE_A, str(backup_file))
-        assert token.device_path == DEVICE_A
-
-    def test_backup_must_be_regular_file(
-        self, manager: BackupManager, tmp_path: Path
-    ) -> None:
-        with pytest.raises(ValueError, match="not a regular file"):
-            manager.create_backup(DEVICE_A, str(tmp_path))
+    def test_only_verified_entry_points_are_public(self) -> None:
+        public = {
+            n for n in dir(BackupManager) if not n.startswith("_") and n.isidentifier()
+        }
+        assert public == {
+            "DDRESCUE_TIMEOUT",
+            "create_backup_from_device",
+            "register_existing_backup",
+        }

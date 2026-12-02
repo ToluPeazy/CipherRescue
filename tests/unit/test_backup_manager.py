@@ -112,7 +112,7 @@ def env(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(bm.os.path, "realpath", lambda p: str(p))
     monkeypatch.setattr(bm.os.path, "islink", lambda p: False)
     monkeypatch.setattr(bm, "_device_size", lambda p: SIZE)
-    monkeypatch.setattr(bm, "_whole_disk", lambda maj, mnr: None)
+    monkeypatch.setattr(bm, "_physical_disks", lambda maj, mnr: set())
     monkeypatch.setattr(bm.subprocess, "run", fake_run)
 
     blocker = WriteBlocker(session_key=KEY)
@@ -165,7 +165,7 @@ class TestCreateBackupFromDevice:
         assert env.calls == []
 
     def test_dest_on_source_disk_rejected(self, env, monkeypatch) -> None:
-        monkeypatch.setattr(bm, "_whole_disk", lambda maj, mnr: "sdz")
+        monkeypatch.setattr(bm, "_physical_disks", lambda maj, mnr: {"sdz"})
         with pytest.raises(ValueError, match="on the source disk"):
             env.manager.create_backup_from_device(DEVICE, env.dest)
         assert env.calls == []
@@ -182,6 +182,132 @@ class TestCreateBackupFromDevice:
 
 
 @posix_only
-class TestWholeDisk:
-    def test_unknown_device_returns_none(self) -> None:
-        assert bm._whole_disk(0, 999_999) is None
+class TestRegisterExistingBackup:
+    """Graphify review: an existing image must be proven a full copy first."""
+
+    def _image(self, env, data: bytes = IMAGE, mapfile: str | None = COMPLETE_MAP):
+        img = Path(env.dest)
+        img.write_bytes(data)
+        mp = Path(env.dest + ".map")
+        if mapfile is not None:
+            mp.write_text(mapfile)
+        return str(img), str(mp)
+
+    def test_complete_image_with_mapfile_accepted(self, env) -> None:
+        img, mp = self._image(env)
+        token = env.manager.register_existing_backup(DEVICE, img, mp)
+        assert env.blocker.is_write_permitted(DEVICE)
+        assert token.backup_path == img
+
+    def test_arbitrary_small_file_rejected(self, env) -> None:
+        img, mp = self._image(env, data=b"")
+        with pytest.raises(ValueError, match="cannot be a full copy"):
+            env.manager.register_existing_backup(DEVICE, img, mp)
+        assert not env.blocker.is_write_permitted(DEVICE)
+
+    def test_missing_mapfile_rejected(self, env) -> None:
+        img, mp = self._image(env, mapfile=None)
+        with pytest.raises(BackupError, match="Cannot read ddrescue mapfile"):
+            env.manager.register_existing_backup(DEVICE, img, mp)
+        assert not env.blocker.is_write_permitted(DEVICE)
+
+    def test_incomplete_mapfile_rejected(self, env) -> None:
+        img, mp = self._image(env, mapfile=PARTIAL_MAP)
+        with pytest.raises(IncompleteBackupError):
+            env.manager.register_existing_backup(DEVICE, img, mp)
+
+    def test_non_dev_path_rejected(self, env) -> None:
+        img, mp = self._image(env)
+        with pytest.raises(ValueError, match="Invalid device path"):
+            env.manager.register_existing_backup("/etc/passwd", img, mp)
+
+    def test_relative_path_rejected(self, env) -> None:
+        img, mp = self._image(env)
+        with pytest.raises(ValueError, match="Invalid device path"):
+            env.manager.register_existing_backup("dev/sda", img, mp)
+
+    def test_image_must_be_regular_file(self, env, tmp_path: Path) -> None:
+        _, mp = self._image(env)
+        with pytest.raises(ValueError, match="not a regular file"):
+            env.manager.register_existing_backup(DEVICE, str(tmp_path), mp)
+
+
+@posix_only
+class TestPhysicalDisks:
+    """Graphify review: stacked devices must resolve to their physical disks."""
+
+    @staticmethod
+    def _fake_sysfs(root: Path) -> None:
+        """Build a minimal /sys: sda with partitions sda1 and sda2, sdb with
+        sdb1, dm-0 (e.g. an LVM or LUKS mapping) on sda2, and dm-1 on dm-0."""
+        dev = root / "devices"
+        sda = dev / "pci0" / "block" / "sda"
+        sdb = dev / "pci0" / "block" / "sdb"
+        dm0 = dev / "virtual" / "block" / "dm-0"
+        dm1 = dev / "virtual" / "block" / "dm-1"
+        for part in (sda / "sda1", sda / "sda2", sdb / "sdb1"):
+            part.mkdir(parents=True)
+            (part / "partition").write_text("1\n")
+        for d in (dm0 / "slaves", dm1 / "slaves"):
+            d.mkdir(parents=True)
+        (dm0 / "slaves" / "sda2").symlink_to(sda / "sda2")
+        (dm1 / "slaves" / "dm-0").symlink_to(dm0)
+        links = root / "dev" / "block"
+        links.mkdir(parents=True)
+        for majmin, target in {
+            "8:0": sda,
+            "8:1": sda / "sda1",
+            "8:2": sda / "sda2",
+            "8:17": sdb / "sdb1",
+            "253:0": dm0,
+            "253:1": dm1,
+        }.items():
+            (links / majmin).symlink_to(target)
+
+    @pytest.fixture
+    def sysfs(self, tmp_path: Path, monkeypatch) -> Path:
+        self._fake_sysfs(tmp_path)
+        monkeypatch.setattr(bm, "_SYSFS", str(tmp_path))
+        return tmp_path
+
+    def test_partition_resolves_to_disk(self, sysfs: Path) -> None:
+        assert bm._physical_disks(8, 1) == {"sda"}
+
+    def test_mapped_device_resolves_to_physical_disk(self, sysfs: Path) -> None:
+        assert bm._physical_disks(253, 0) == {"sda"}
+
+    def test_nested_mapping_resolves_to_physical_disk(self, sysfs: Path) -> None:
+        assert bm._physical_disks(253, 1) == {"sda"}
+
+    def test_unknown_device_returns_empty(self, sysfs: Path) -> None:
+        assert bm._physical_disks(0, 999_999) == set()
+
+    def _stat(self, major: int, minor: int, mode: int) -> os.stat_result:
+        dev = os.makedev(major, minor)
+        return os.stat_result(
+            (mode | 0o660, 0, dev, 1, 0, 0, 0, 0, 0, 0), {"st_rdev": dev}
+        )
+
+    def _check(self, sysfs, monkeypatch, src, dest) -> None:
+        real_stat = os.stat
+        dest_dir = sysfs / "mnt"
+        dest_dir.mkdir(exist_ok=True)
+
+        def fake_stat(path, *a, **kw):
+            if str(path) == str(dest_dir):
+                return self._stat(*dest, stat.S_IFDIR)
+            return real_stat(path, *a, **kw)
+
+        monkeypatch.setattr(bm.os, "stat", fake_stat)
+        bm._check_dest_not_on_source(
+            self._stat(*src, stat.S_IFBLK), str(dest_dir / "out.img")
+        )
+
+    def test_dest_on_partition_of_mapped_source_disk_rejected(
+        self, sysfs: Path, monkeypatch
+    ) -> None:
+        with pytest.raises(ValueError, match="on the source disk"):
+            self._check(sysfs, monkeypatch, src=(253, 1), dest=(8, 1))
+
+    def test_dest_on_other_disk_accepted(self, sysfs: Path, monkeypatch) -> None:
+        self._check(sysfs, monkeypatch, src=(253, 1), dest=(8, 17))

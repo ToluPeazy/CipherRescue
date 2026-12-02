@@ -135,7 +135,7 @@ class WriteBlocker:
     Usage::
 
         blocker = WriteBlocker(session_key=keys.token)
-        token = backup_manager.create_backup(device_path, backup_path)
+        token = backup_manager.create_backup_from_device(device_path, backup_path)
         blocker.write_gate(device_path, token)   # consumes the token
         plugin.execute_recovery(device_path)
     """
@@ -211,7 +211,7 @@ class WriteBlocker:
         if registered is None:
             raise PermissionError(
                 f"No registered backup token for {device_path!r}. "
-                "BackupManager.create_backup() must be called first."
+                "A verified backup must be made first (BackupManager)."
             )
         if not _hmac.compare_digest(registered.hmac, token.hmac):
             raise PermissionError(
