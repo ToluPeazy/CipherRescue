@@ -22,7 +22,9 @@ combinations of the base IDs in lexicographic order. F29–F35 label cyclic
 triples of consecutive base IDs starting at F01 through F07 respectively,
 wrapping F07 back to F01. Each ID is a *single* optimisation variable.
 A pair requiring multiple IDs is a separate concept and requires their
-conjunction.
+conjunction. Planted diagnoses use only the base modes F01–F07. The
+composite labels F08–F35 appear only as distractors, so "k planted modes"
+always means k distinct base modes.
 
 The proposed levels sample each specified range, including both endpoints.
 
@@ -52,7 +54,10 @@ on line 1821.
 
 `stream1/grid.py` is the single source of levels. `DEFAULT_GRID` and
 `SMOKE_GRID` are tuples of cells. The smoke subset uses these coordinates
-with two instances each and master seed 42.
+with two instances each and master seed 42. It is not independent of the
+research grid. The three cells are research cells C0002, C0178 and C0345,
+and since the seed ignores the replicate count, their two smoke instances
+are identical to those cells' first two replicates.
 
 | n | r | d | Distribution | k |
 | --- | --- | --- | --- | --- |
@@ -70,7 +75,8 @@ at up to six decimal places, an unsigned 64-bit master seed and 1–1,000
 replicates. The upper limit bounds the work of a single request. The lower
 limit accommodates smoke checks without changing the research grid.
 
-In generator version 1, `derive_seed(cell, index)` reads the first eight
+Generator version 2 derives seeds exactly as version 1 did:
+`derive_seed(cell, index)` reads the first eight
 bytes of a SHA-256 digest as an unsigned big-endian integer. Hash this ASCII
 sequence with no whitespace or trailing newline, replacing each field by
 its value, using decimal integers and exactly six fractional digits for d.
@@ -83,8 +89,23 @@ The count of replicates is deliberately excluded. Expanding a cell preserves
 the earlier instances, apart from that count in the metadata. A local
 `Random(derived_seed)` supplies only `random()` draws. The algorithm uses
 Fisher–Yates shuffling and a Marsaglia polar transform with decimal arithmetic
-for Gaussian draws. Stable input order keeps hash randomisation out of the
-draw sequence. Generator and archive schema versions evolve independently.
+for Gaussian draws. That arithmetic runs in a fully specified decimal context,
+so it does not depend on the process-wide `decimal.DefaultContext`. Stable
+input order keeps hash randomisation out of the draw sequence. The draws come
+in a fixed order:
+1. Shuffle the base modes F01–F07 and plant the first k.
+2. Shuffle the remaining base modes together with F08 onward to order the
+   distractors.
+3. Shuffle the signals.
+4. Uniform and Gaussian cells draw one cost per reason, planted reasons
+   first, then spend the budget.
+5. Adversarial cells shuffle the filler incidences, then, only when every
+   filler covers every signal, the conjunction candidates.
+
+Generator and archive schema versions evolve independently. Version 2
+replaced version 1 when planting was restricted to base modes and the
+adversarial family was rebuilt. Version 1 archives are rejected, not
+converted.
 
 ## Density and construction
 
@@ -100,33 +121,41 @@ D = (I − n) / (n × (r − 1))
 This measures the fraction of possible **additional** incidences after one
 mandatory incidence per signal. For a feasible instance with nonempty reason
 sets, the raw fraction `I/(n × r)` cannot be below `1/r`. At seven reasons it
-cannot reach 0.1. The normalisation makes a common scale possible across the
-grid. The raw fraction is `(1 + (r − 1) × D) / r`. D describes structural
-overlap only. The same incidences can have very different meanings depending
-on which reasons have to act together.
+cannot reach 0.1. The normalisation puts every cell on the same 0.1–0.6 range,
+and the raw fraction is `(1 + (r − 1) × D) / r`. It is not a common ambiguity
+scale across r. The same D means about `(r − 1) × D` extra incidences per
+signal: 0.6 at r = 7 and d = 0.1, but 20.4 at r = 35 and d = 0.6. Both
+factors of an AND count, although neither alone covers the signal. Compare
+densities within one r, or report extra incidences per signal alongside D.
+D describes structural overlap only. The same incidences can have very
+different meanings depending on which reasons have to act together.
 
 Shuffle the n signals and allocate them in rotation to k distinct randomly
-ordered planted reasons. Encode each part as one pair with a singleton
-reason set.
+ordered planted reasons, so block j is `signals[j::k]`. Encode each block as
+one pair with a singleton reason set.
 This makes the plant feasible and each of its members necessary *within*
 that explanation. Add `round_half_up(d × n × (r − 1))` distinct incidences on
 distractors. The budget always fits because `0.6 × (r − 1) ≤ r − k` on this
-grid. After reserving any adversarial distractor described below, shuffle
-the available incidences on the remaining distractors and take a prefix to
-fill the budget. Where a signal receives at least two such incidences,
-the first two form an AND. Others stay singleton. Merge rows with the same
-reason set across signals. Each operation preserves the exact incidence
-count. Some reasons can remain unused in sparse cells.
+grid. In uniform and Gaussian cells, shuffle the available incidences on the
+distractors and take a prefix to fill the budget. Where a signal receives
+at least two such incidences, the first two form an AND. Others stay
+singleton. Merge rows with the same reason set across signals. Each
+operation preserves the exact incidence count. Some reasons can remain
+unused in sparse cells. Adversarial cells spend the same budget with the
+construction described under Costs and ambiguity.
 
-No distractor pair reuses a planted reason. Besides keeping the plant
-irredundant, this avoids a limitation of the existing reduction. An
-essential reason removed from the reduced variable list can still occur
-in a residual conjunction, triggering a fallback. In this construction,
-only a planted pair can be essential, and its reason occurs in that pair
-alone. The corpus therefore cannot measure that failure pattern. The
-harness checks the engine's recomputed solution cost because the low-level
-ILP result rounds its objective to an integer. Neither solver behaviour
-is changed here.
+No pair other than a planted reason's own block pair names a planted
+reason, in any family. Besides keeping the plant irredundant, this avoids a
+limitation of the existing reduction: an essential reason removed from the
+reduced variable list can still occur in a residual conjunction, which
+triggers a fallback. In this construction only a planted pair can be
+essential, and its reason occurs in that pair alone. The adversarial
+fillers follow the same rule and join conjunctions with distractors only.
+The corpus therefore cannot measure that failure pattern. The harness
+checks the engine's recomputed solution cost because the low-level ILP
+result rounds its objective to an integer. Neither of these two solver
+behaviours is changed here. The only solver change is the MIP gap described
+under Harness.
 
 The absolute tolerance is `0.5 / (n × (r − 1))`, at most 1/60 on the grid.
 For example, at n = 5, r = 7 and d = 0.35, there are 11 extra incidences and
@@ -140,23 +169,55 @@ standard deviation 0.3. Round to six fractional digits, flooring Gaussian
 costs at 0.000001. The floor censors the lower tail, so the stored values
 do not follow an exact continuous normal law.
 
-For adversarial cells give each planted reason unit cost and one distractor
-a special role. Price every other distractor at 2k.
+Lines 1695–1696 define the adversarial family as costs "calibrated to
+maximise greedy's approximation ratio". Generator version 2 builds it so
+that the plant is the unique optimum, greedy pays well above it and, where
+the cell allows, the LP relaxation sits strictly below it. Every planted
+reason costs 1.0, so the planted cost is k. The other reasons play three
+roles, spent from the same incidence budget B in this order.
 
-* With a budget of at least n extra incidences, give the special distractor
-  all signals at cost k − 0.01. It beats the whole plant by a known margin.
-  Every more expensive distractor costs more than the plant, and any proper
-  subset of the plant alone misses at least one signal.
-* Otherwise, keep at least one signal from each planted part outside the
-  special distractor. Give it as many of the other signals as the budget
-  allows, at cost 0.01. This gives a greedy first choice with at least 100
-  signals per unit cost versus at most 50 for any planted reason. Yet it
-  cannot replace any planted reason without buying a more expensive reason.
-  The optimum excludes it.
+1. **Odd-cycle gadget** (only when k ≥ 2). Take the smallest block with at
+   least three signals, lowest index on ties. Use it when B ≥ 2 × |block|
+   and, after the gadget's three reasons, at least one cheap reason remains
+   for every other block that has room for a trap. Split the block into
+   thirds X, Y and Z. Three reasons at 0.6 cover X∪Y, Y∪Z and Z∪X. Any
+   integer cover of the block without its planted reason needs two of them
+   (1.2 > 1.0). The LP can set all three to 1/2 for 0.9, so that block
+   alone gives δ ≥ 0.1.
+2. **Greedy traps** in every other block. The block's first signal is a
+   witness that no cheap reason covers, so the plant is forced. The other
+   signals receive a round-robin share of the remaining budget, split into
+   singleton traps. The sizes m_j maximise Σ m_j / rem_(j−1), where rem is
+   the number of the block's signals not yet covered. The optimisation is
+   exact over rationals, with ties going to the lexicographically smallest
+   sizes. Each trap costs 0.99 × m_j / rem_(j−1), rounded half up to six
+   places. Greedy, which ranks by cost per newly covered signal, therefore
+   buys every trap before the plant. It still has to buy the plant for the
+   witness.
+3. **Fillers** at 2k absorb the rest of the budget exactly. They take
+   singleton incidences first. Once every filler covers every signal, they
+   form conjunctions of one cheap distractor with a reserved filler. Planted
+   reasons never join these conjunctions.
 
-These constructions test close costs and greedy selection in different
-cells. They do not imply that every ILP will be difficult or that every LP
-relaxation has a positive gap.
+A cover that omits a planted reason must buy a filler (2k > k) or two
+gadget reasons (1.2 > 1.0). Cheap reasons never cover a witness, and no
+pair joins two cheap reasons. The plant is therefore the unique optimum.
+Tests check this by enumeration for r = 7 and by a structural check
+elsewhere. A cell with k = 1 never gets a gadget. Its single block keeps its
+witness and all the traps, because a gadget would cap its greedy ratio at
+1.2. When the cheap reasons cannot give every trap block a trap, traps take
+priority over the gadget, for the same reason.
+
+On `DEFAULT_GRID`, 118 of the 225 adversarial cells have a gadget and 107 do
+not. The 107 are all 75 cells with k = 1, plus 32 cells with k ≥ 2. In those
+32, the blocks are too small, the budget is too low, or trap priority
+applies. Trap priority removes the gadget from ten cells with r = 7 and
+k = 3. An LP gap can also appear without a gadget. The engine relaxes an AND
+pair as `t ≤ min(y_a, y_b)`, so a fractional filler counts once in every
+conjunction it joins. One example: at n = 5, r = 7, d = 0.6 and k = 3, the
+LP bound is 2.99667 against a plant cost of 3. C2 flags such rows for
+review. These are construction properties, checked on generated samples.
+They are not benchmark results.
 
 ## Per-instance checks
 
@@ -185,7 +246,9 @@ is a comparison with its candidate cost, never a proven integrality gap.
 strict superset always costs more because every cost is positive. Classify
 a different valid cover whose cost is at most the planted cost within
 tolerance as an `equal or cheaper alternative explanation`. For any other
-disagreement record `solver or engine error`. The planted cover itself
+disagreement record `solver or engine error`. In the adversarial family
+the plant is the unique optimum, so any disagreement there from an exact
+phase is an engine error. The planted cover itself
 witnesses that a more expensive answer cannot be optimal. For an uncertified
 phase this label records a failed diagnostic check and does not establish a
 defect in an exact solver. A cheaper alternative by itself proves neither
@@ -213,7 +276,7 @@ one object per sample. Schema version 1 uses these fields.
 | Key | Value |
 | --- | --- |
 | `schema_version` | Integer 1 |
-| `generator_version` | Integer generator revision, initially 1 |
+| `generator_version` | Integer generator revision, currently 2. Readers accept only the current revision |
 | `cell` | Object with all seven fields of the cell, including the master seed |
 | `index`, `derived_seed` | Nonnegative integers, with the latter stored losslessly as an unsigned 64-bit value |
 | `ground_truth` | Array of planted reason IDs |
@@ -248,7 +311,11 @@ conjunction. A reader can reconstruct the instance
 without rerunning the generator. Append an LF after each `dumps_json` string.
 `dumps_text` already includes its final LF. Both loaders take one record
 at a time, with a limit of 131,072 characters, and reject malformed records
-with `ValueError`.
+with `ValueError`. They also reject any record that is not byte-identical to
+the canonical encoding of the sample it describes. `loads_json` takes a line
+without its LF. `loads_text` takes a block including the LF after `END`.
+The largest generated records are 11,146 characters (JSON) and 8,479
+(text).
 
 ## Harness
 
@@ -269,8 +336,14 @@ nine decimal places to preserve small differences.
 
 For a wheel without a source checkout, supply its source revision with
 `--git-commit` followed by a full 40- or 64-digit lowercase hexadecimal
-commit ID. When a checkout is available the supplied revision must match
-HEAD. Unavailable version information is null. The platform identifier
+commit ID. When a checkout is readable the supplied revision must match
+HEAD. A linked worktree, where `.git` is a file, counts as unreadable: the
+recorded revision is then null, or any well-formed revision given with
+`--git-commit` is accepted unchecked. The revision names a commit only, so
+uncommitted changes in the working tree are not detected. Resume needs the
+same environment, because the manifest records Python, SciPy and HiGHS
+versions. SciPy is 1.17.1 under Python 3.11 and 1.18.1 under 3.12 and 3.13
+with the current lockfile. Unavailable version information is null. The platform identifier
 uses `sys.platform` and contains no host name.
 
 `evaluate(solution, ground_truth)` returns the checks for a single solution.
@@ -334,3 +407,23 @@ check and remove such leftovers from a killed run. They refuse a link or a
 non-regular file. A missing or edited `.gitignore` is restored on resume.
 Explicit overwrite applies only to managed files and leftovers, and only in
 an empty folder or a Stream 1 run folder.
+
+## Departures from the specification
+
+The implementation departs from the specification in the places below. Each
+is deliberate. [SPEC_EDITS.md](SPEC_EDITS.md) proposes exact wording for the
+specification where a change there is needed. The `.tex` source is unchanged.
+
+| Spec lines | Specification | Implementation | Reason |
+| --- | --- | --- | --- |
+| 604, 1484 | δ = z_LP − z_ILP | δ = objective − LP bound, nonnegative for an exact answer | The stated sign is never positive for a minimisation problem. Lines 678 and 939 already use UB − LB. |
+| 1484–1486 | δ = 0 certifies optimality, "by strong duality". δ > 0 is flagged | `certified` means an exact phase, a valid cover, the correct cost, no dearer than the plant, a nonnegative bound and δ ≥ −1e-9. δ > 0 sets `c2_review` but does not remove certification | An ILP solved to optimality is optimal whatever the LP bound. The relaxation bound, not strong duality, is what certifies a zero gap. The spec-C2 count (δ within 1e-9 of 0) can be derived from `delta`. |
+| 1484–1486 | An exact ILP | HiGHS with a relative MIP gap of 0 | Absolute gap and feasibility tolerance stay at 1e-6, so an exact phase can be one cost unit above the optimum. Such rows are flagged for review. |
+| 1476, 1487–1489 | Solution checked against "the known optimum". C3 requires agreement | The plant is a feasible cost witness. C3 is exact set equality, and disagreements are classified as an equal-or-cheaper alternative or an error | Under uniform and Gaussian costs the plant need not be optimal. Under adversarial costs it is the unique optimum by construction. |
+| 1473–1476, 1529–1530 | Device profiles from the taxonomy and a knowledge-base prior | Abstract numbered signals and structural instances. No physical distributions or likelihoods | The sweep tests the solver on structure. The curated `generate_fde_corpus` remains the domain set. |
+| 487–500, 571–578 | SCPR definition and P-ILP without conjunctive reason sets | Covering pairs (A_i, R_i) with AND semantics, linearised in the ILP and LP | The engine's (U, R, E) model. C1 checks every factor of an AND. |
+| 1508 | "Entailment density" 0.1–0.6, undefined | D = (I − n) / (n(r − 1)) over distinct incidences | Raw density cannot reach 0.1 at r = 7. Not comparable across r (see Density and construction). |
+| 1510 | 1, 2 or 3 concurrent ground-truth modes | 1, 2 or 3 distinct base modes F01–F07 | A composite label names several base modes, so planting one would blur k. |
+| 1695–1696, 607 | Adversarial costs maximise greedy's ratio. Figure shows δ = 0.72 | Greedy traps in every cell. Odd-cycle gadget (δ ≥ 0.1) only in 118 of 225 adversarial cells, never for k = 1 | Traps take priority where one block cannot carry both. The 0.72 figure is illustrative and is not produced by the corpus. |
+| 1835–1846, 1815–1819 | Reason-per-line text schema and an optional Python-specific export | Versioned JSON Lines and a pair-per-line text grammar. No pickle | The reason-per-line schema cannot hold an AND. Executable deserialisation is excluded on security grounds. |
+| 1785–1826 | Public generator, web service and custom costs | Local library and CLI only | Separate later work. |
