@@ -1,0 +1,422 @@
+"""Independent diagnostic checks and recovery tests for the Stream 1 CLI."""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import os
+import platform
+import re
+import stat
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+import scipy
+
+from cipherrescue import __version__
+from cipherrescue.scpr.engine import SCPRSolver
+from cipherrescue.scpr.types import (
+    CoveringPair,
+    Reason,
+    SCPRInstance,
+    SCPRSolution,
+    Signal,
+)
+from cipherrescue.stream1 import _run_files, benchmark
+from cipherrescue.stream1.grid import SMOKE_GRID
+from cipherrescue.stream1.parametric import GENERATOR_VERSION, generate_cell
+from cipherrescue.stream1.serialization import canonical_json, loads_json, loads_text
+
+_A, _B, _C = Reason("A"), Reason("B"), Reason("C")
+_TRUTH = frozenset({_A, _B})
+_ALTERNATIVE = "equal or cheaper alternative explanation"
+_ERROR = "solver or engine error"
+
+
+def _answer(
+    selected: frozenset[Reason] = _TRUTH,
+    *,
+    alternative_cost: float = 2.0,
+    phase: str = "ilp",
+) -> SCPRSolution:
+    """Two signals, with either A AND B or C needed to explain the second."""
+    first, second = Signal("first"), Signal("second")
+    universe = frozenset({first, second})
+    instance = SCPRInstance(
+        universe,
+        frozenset({_A, _B, _C}),
+        [
+            CoveringPair(frozenset({first}), frozenset({_A})),
+            CoveringPair(frozenset({second}), _TRUTH),
+            CoveringPair(universe, frozenset({_C})),
+        ],
+        {_A: 1.0, _B: 1.0, _C: alternative_cost},
+    )
+    return SCPRSolution(
+        instance,
+        selected,
+        sum(instance.costs[r] for r in selected),
+        min(2.0, alternative_cost),
+        {},
+        frozenset(),
+        phase,
+    )
+
+
+def test_c1_requires_every_reason_even_if_engine_reports_no_missing_signals() -> None:
+    checks = benchmark.evaluate(_answer(frozenset({_A})), _TRUTH)
+    assert checks["c1"] is False
+    assert checks["certified"] is False
+    assert checks["c3"] is False
+    assert checks["c3_classification"] == _ERROR
+
+
+@pytest.mark.parametrize("phase", ["ilp", "reduction", "ilp_approx", "greedy"])
+def test_exact_cover_with_tight_bound_still_requires_exact_phase(phase: str) -> None:
+    checks = benchmark.evaluate(_answer(phase=phase), _TRUTH)
+    assert checks["c1"] is True
+    assert checks["delta"] == 0.0
+    assert checks["phase"] == phase
+    assert checks["certified"] is (phase in {"ilp", "reduction"})
+    assert checks["c2_review"] is (phase in {"ilp_approx", "greedy"})
+    assert checks["c3"] is True
+    assert checks["c3_classification"] is None
+    assert checks["selected"] == ["A", "B"]
+
+
+def test_c2_positive_gap_on_triangle_does_not_invalidate_integer_optimum() -> None:
+    # Every two columns cover the triangle. Half of each covers it fractionally.
+    x, y, z = Signal("x"), Signal("y"), Signal("z")
+    triangle = SCPRInstance(
+        frozenset({x, y, z}),
+        frozenset({_A, _B, _C}),
+        [
+            CoveringPair(frozenset({x, y}), frozenset({_A})),
+            CoveringPair(frozenset({y, z}), frozenset({_B})),
+            CoveringPair(frozenset({x, z}), frozenset({_C})),
+        ],
+    )
+    solution = SCPRSolution(triangle, _TRUTH, 2.0, 1.5, {}, frozenset(), "ilp")
+    checks = benchmark.evaluate(solution, _TRUTH)
+    assert checks["delta"] == 0.5
+    assert checks["certified"] is True
+    assert checks["c2_review"] is True
+
+
+@pytest.mark.parametrize(
+    ("bound", "certified", "review"),
+    [
+        (2.0 + 5e-10, True, False),
+        (2.1, False, True),
+        (0.0, True, True),
+        (-1.0, False, True),
+    ],
+)
+def test_c2_bound_anomalies_and_roundoff(
+    bound: float, certified: bool, review: bool
+) -> None:
+    checks = benchmark.evaluate(replace(_answer(), lp_lower_bound=bound), _TRUTH)
+    assert checks["delta"] == pytest.approx(2.0 - bound, abs=1e-9)
+    assert checks["certified"] is certified
+    assert checks["c2_review"] is review
+
+
+@pytest.mark.parametrize("cost", [1.99, 2.0])
+def test_c3_valid_cheaper_or_equal_explanation(cost: float) -> None:
+    solution = _answer(frozenset({_C}), alternative_cost=cost)
+    checks = benchmark.evaluate(solution, _TRUTH)
+    assert checks["c1"] is True
+    assert checks["c3"] is False
+    assert checks["c3_classification"] == _ALTERNATIVE
+    assert checks["certified"] is True
+    assert checks["planted_cost"] == 2.0
+    assert checks["objective"] == cost
+
+
+@pytest.mark.parametrize("selected", [frozenset({_C}), _TRUTH | {_C}])
+def test_c3_rejects_costlier_and_spurious_answers(selected: frozenset[Reason]) -> None:
+    solution = _answer(selected, alternative_cost=3.0)
+    checks = benchmark.evaluate(solution, _TRUTH)
+    assert checks["c1"] is True
+    assert checks["c3"] is False
+    assert checks["c3_classification"] == _ERROR
+    assert checks["certified"] is False
+
+
+def test_inconsistent_reported_cost_cannot_hide_a_costlier_explanation() -> None:
+    solution = _answer(frozenset({_C}), alternative_cost=3.0)
+    checks = benchmark.evaluate(replace(solution, objective_value=2.0), _TRUTH)
+    assert checks["c3_classification"] == _ERROR
+    assert checks["certified"] is False
+
+
+@pytest.fixture
+def solves(monkeypatch: pytest.MonkeyPatch) -> list[SCPRInstance]:
+    """Return the plant at zero gap, alternating exact and fallback phases."""
+    samples = [sample for cell in SMOKE_GRID for sample in generate_cell(cell)]
+    calls: list[SCPRInstance] = []
+
+    def solve(self: SCPRSolver, instance: SCPRInstance) -> SCPRSolution:
+        calls.append(instance)
+        sample = next(s for s in samples if s.instance == instance)
+        phase = ("ilp", "greedy", "reduction", "ilp_approx")[samples.index(sample) % 4]
+        truth = sample.ground_truth
+        cost = sum(instance.costs[r] for r in truth)
+        return SCPRSolution(instance, truth, cost, cost, {}, frozenset(), phase)
+
+    monkeypatch.setattr(SCPRSolver, "solve", solve)
+    return calls
+
+
+def _rows(out: Path) -> list[dict[str, object]]:
+    data = (out / "results.jsonl").read_text(encoding="utf-8")
+    return [json.loads(line) for line in data.splitlines()]
+
+
+def test_cli_manifest_archives_and_certified_denominator(
+    tmp_path: Path, solves: list[SCPRInstance], capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "run"
+    benchmark.main(["--out", str(out), "--smoke"])
+    assert "Wrote 6 instances across 3 cells." in capsys.readouterr().out
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["schema_version"] == 1
+    assert manifest["generator_version"] == GENERATOR_VERSION
+    assert manifest["package_version"] == __version__
+    assert manifest["python_version"] == platform.python_version()
+    assert manifest["scipy_version"] == scipy.__version__
+    assert manifest["highs_version"] is None or re.fullmatch(
+        r"\d+\.\d+\.\d+", manifest["highs_version"]
+    )
+    assert manifest["platform"]
+    assert manifest["git_commit"] is None or re.fullmatch(
+        r"[0-9a-f]{40}(?:[0-9a-f]{24})?", manifest["git_commit"]
+    )
+    assert re.fullmatch(r"[0-9a-f]{64}", manifest["grid_hash"])
+    assert manifest["smoke"] is True
+    assert manifest["cells"] == 3
+    assert manifest["instances"] == len(solves) == 6
+
+    corpus = (out / "corpus.jsonl").read_bytes()
+    archive = (out / "corpus.txt").read_bytes()
+    assert b"\r" not in corpus + archive
+    assert corpus.endswith(b"\n") and archive.endswith(b"END\n")
+    samples = [loads_json(line) for line in corpus.decode().splitlines()]
+    records = archive.decode().split("END\n")
+    assert [loads_text(block + "END\n") for block in records[:-1]] == samples
+    assert [sample.instance for sample in samples] == solves
+
+    rows = _rows(out)
+    assert len({row["instance_id"] for row in rows}) == len(rows) == 6
+    for row, sample in zip(rows, samples, strict=True):
+        assert row["derived_seed"] == sample.derived_seed
+        assert row["index"] == sample.index
+        assert isinstance(row["wall_seconds"], (int, float))
+        assert row["wall_seconds"] >= 0
+        assert row["certified"] is (row["phase"] in {"ilp", "reduction"})
+        assert row["delta"] == 0.0
+        assert row["c1"] is row["c3"] is True
+    with (out / "summary.csv").open(encoding="utf-8", newline="") as stream:
+        groups = list(csv.DictReader(stream))
+    assert len(groups) == len({row["cell_id"] for row in rows}) == 3
+    for group in groups:
+        members = [row for row in rows if row["cell_id"] == group["cell_id"]]
+        assert len(members) == int(group["count"]) == 2
+        assert int(group["certified_count"]) == 1
+        assert float(group["certified_rate"]) == 0.5
+        assert int(group["c1_count"]) == int(group["c3_count"]) == 2
+        assert int(group["c2_review_count"]) == 1
+
+
+def test_interruption_and_torn_tail_resume_without_repeating_work(
+    tmp_path: Path, solves: list[SCPRInstance], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    solve = SCPRSolver.solve
+
+    def interrupt(self: SCPRSolver, instance: SCPRInstance) -> SCPRSolution:
+        if len(solves) == 2:
+            raise KeyboardInterrupt
+        return solve(self, instance)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SCPRSolver, "solve", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            benchmark.run(tmp_path, smoke=True)
+
+    first = _rows(tmp_path)
+    assert len(first) == 2
+    path = tmp_path / "results.jsonl"
+    with path.open("ab") as stream:
+        stream.write(b'{"partial":')
+    benchmark.run(tmp_path, smoke=True, resume=True)
+    rows = _rows(tmp_path)
+    assert rows[:2] == first
+    assert len({r["instance_id"] for r in rows}) == len(solves) == 6
+    assert len(rows) == 6
+    completed = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    benchmark.run(tmp_path, smoke=True, resume=True)
+    assert len(solves) == 6
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == completed
+
+
+@pytest.mark.parametrize(
+    "damage", ["manifest", "duplicate", "malformed", "checksum", "extra", "oversized"]
+)
+def test_reject_incompatible_or_corrupt_checkpoint(
+    tmp_path: Path, solves: list[SCPRInstance], damage: str
+) -> None:
+    benchmark.run(tmp_path, smoke=True)
+    path = tmp_path / "results.jsonl"
+    if damage == "manifest":
+        path = tmp_path / "manifest.json"
+        data = path.read_bytes()
+        digest = json.loads(data)["grid_hash"].encode()
+        path.write_bytes(data.replace(digest, b"0" * 64))
+    elif damage == "duplicate":
+        path.write_bytes(path.read_bytes().splitlines(keepends=True)[0] * 2)
+    elif damage == "extra":
+        path.write_bytes(path.read_bytes() * 2)
+    elif damage == "checksum":
+        data = path.read_bytes()
+        path.write_bytes(data.replace(b'"ilp"', b'"greedy"', 1))
+    elif damage == "oversized":
+        path.write_bytes(b"x" * 16_385)
+    else:
+        path.write_bytes(b"{malformed}\n")
+    before = path.read_bytes()
+    with pytest.raises(ValueError):
+        benchmark.run(tmp_path, smoke=True, resume=True)
+    assert path.read_bytes() == before
+    assert len(solves) == 6
+
+
+@pytest.mark.parametrize("phase", ["greedy", "ilp_approx", "unknown"])
+def test_resume_cannot_certify_a_fallback_even_with_a_valid_checksum(
+    tmp_path: Path, solves: list[SCPRInstance], phase: str
+) -> None:
+    benchmark.run(tmp_path, smoke=True)
+    first = _rows(tmp_path)[0]
+    first.pop("row_hash")
+    assert first["certified"] is True
+    first["phase"] = phase
+    first["row_hash"] = hashlib.sha256(canonical_json(first).encode()).hexdigest()
+    (tmp_path / "results.jsonl").write_bytes((canonical_json(first) + "\n").encode())
+    with pytest.raises(ValueError, match="certification"):
+        benchmark.run(tmp_path, smoke=True, resume=True)
+    assert len(solves) == 6
+
+
+def test_overwrite_is_explicit_and_only_replaces_managed_files(
+    tmp_path: Path, solves: list[SCPRInstance]
+) -> None:
+    other = tmp_path / "unrelated"
+    other.write_bytes(b"retain")
+    with pytest.raises(ValueError):
+        benchmark.run(tmp_path, smoke=True)
+    with pytest.raises(ValueError):
+        benchmark.run(tmp_path, smoke=True, resume=True)
+    assert not solves
+    benchmark.run(tmp_path, smoke=True, overwrite=True)
+    with pytest.raises(ValueError):
+        benchmark.run(tmp_path, smoke=True)
+    benchmark.run(tmp_path, smoke=True, overwrite=True)
+    assert len(solves) == 12
+    assert len(_rows(tmp_path)) == 6
+    assert other.read_bytes() == b"retain"
+
+
+def test_cli_rejects_traversal_and_conflicting_flags(tmp_path: Path) -> None:
+    out = tmp_path / "run" / ".." / "escape"
+    for flags in [[], ["--overwrite", "--resume"]]:
+        with pytest.raises(SystemExit) as exc:
+            benchmark.main(["--out", str(out), "--smoke", *flags])
+        assert exc.value.code == 2
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "run/../escape",
+        "run/.. /escape",
+        "run/name.",
+        "NUL",
+        "aux.txt",
+        "run/LPT1",
+        "run/stream:data",
+        "C:relative",
+        r"\\synthetic\share\run",
+    ],
+)
+def test_windows_aliases_and_traversal_fail_before_filesystem_access(name: str) -> None:
+    with (
+        patch.object(_run_files, "_check_path", side_effect=AssertionError),
+        pytest.raises(ValueError, match="local output directory"),
+    ):
+        _run_files.prepare(Path(name), {}, resume=False, overwrite=True)
+
+
+def test_overwrite_cannot_modify_a_file_outside_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = tmp_path / "sibling"
+    outside.write_bytes(b"unchanged")
+    out = tmp_path / "output"
+    out.mkdir()
+    target = out / "results.jsonl"
+    try:
+        target.hardlink_to(outside)
+    except PermissionError:
+        # Some Windows sandboxes prohibit link creation. Emulate only the
+        # target's link metadata and still exercise the whole overwrite path.
+        real_lstat = Path.lstat
+
+        def linked_stat(path: Path) -> os.stat_result | SimpleNamespace:
+            if path == target:
+                return SimpleNamespace(
+                    st_mode=stat.S_IFREG, st_nlink=2, st_file_attributes=0
+                )
+            return real_lstat(path)
+
+        monkeypatch.setattr(Path, "lstat", linked_stat)
+    with pytest.raises(ValueError, match="Unsafe output path"):
+        benchmark.run(out, smoke=True, overwrite=True)
+    assert outside.read_bytes() == b"unchanged"
+
+
+def test_git_provenance_without_a_checkout(
+    tmp_path: Path, solves: list[SCPRInstance], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(benchmark, "_git_commit", lambda root: None)
+    with pytest.raises(ValueError):
+        benchmark.run(tmp_path, smoke=True, git_commit="invalid")
+    commit = "a" * 40
+    benchmark.main(["--out", str(tmp_path), "--smoke", "--git-commit", commit])
+    manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["git_commit"] == commit
+    assert len(solves) == 6
+
+
+def test_read_git_revision_from_detached_loose_and_packed_refs(tmp_path: Path) -> None:
+    assert benchmark._git_commit(tmp_path) is None
+    git = tmp_path / ".git"
+    ref = "refs/heads/feature"
+    branch = git / ref
+    branch.parent.mkdir(parents=True)
+    head = git / "HEAD"
+    head.write_text("malformed\n", encoding="ascii")
+    assert benchmark._git_commit(tmp_path) is None
+    head.write_text("b" * 40 + "\n", encoding="ascii")
+    assert benchmark._git_commit(tmp_path) == "b" * 40
+    head.write_text(f"ref: {ref}\n", encoding="ascii")
+    assert benchmark._git_commit(tmp_path) is None
+    (git / "packed-refs").write_text(
+        "# pack-refs\n" + "c" * 40 + f" {ref}\n", encoding="ascii"
+    )
+    assert benchmark._git_commit(tmp_path) == "c" * 40
+    branch.write_text("d" * 40 + "\n", encoding="ascii")
+    assert benchmark._git_commit(tmp_path) == "d" * 40
