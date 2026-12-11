@@ -265,6 +265,59 @@ def test_interruption_and_torn_tail_resume_without_repeating_work(
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == completed
 
 
+@pytest.mark.parametrize("resume", [True, False], ids=["resume", "overwrite"])
+def test_restart_after_a_hard_kill_removes_its_staged_files(
+    tmp_path: Path,
+    solves: list[SCPRInstance],
+    monkeypatch: pytest.MonkeyPatch,
+    resume: bool,
+) -> None:
+    solve = SCPRSolver.solve
+
+    def interrupt(self: SCPRSolver, instance: SCPRInstance) -> SCPRSolution:
+        if len(solves) == 2:
+            raise KeyboardInterrupt
+        return solve(self, instance)
+
+    # SIGKILL runs no cleanup, so emulate it by disabling every unlink.
+    with monkeypatch.context() as patch:
+        patch.setattr(SCPRSolver, "solve", interrupt)
+        patch.setattr(Path, "unlink", lambda self, missing_ok=False: None)
+        with pytest.raises(KeyboardInterrupt):
+            benchmark.run(tmp_path, smoke=True)
+    assert len(_rows(tmp_path)) == 2
+    assert len(list(tmp_path.iterdir())) == 5
+    benchmark.run(tmp_path, smoke=True, resume=resume, overwrite=not resume)
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "corpus.jsonl",
+        "corpus.txt",
+        "manifest.json",
+        "results.jsonl",
+        "summary.csv",
+    ]
+    assert len(_rows(tmp_path)) == 6
+
+
+def test_restart_refuses_a_link_named_like_a_staged_file(
+    tmp_path: Path, solves: list[SCPRInstance]
+) -> None:
+    out = tmp_path / "run"
+    benchmark.run(out, smoke=True)
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"unchanged")
+    link = out / ".stream1-corpus.txt-abcd1234.partial"
+    try:
+        link.symlink_to(outside)
+    except OSError:
+        pytest.skip("Symbolic links are unavailable")
+    for resume in (True, False):
+        with pytest.raises(ValueError, match="Unsafe output path"):
+            benchmark.run(out, smoke=True, resume=resume, overwrite=not resume)
+    assert link.is_symlink()
+    assert outside.read_bytes() == b"unchanged"
+    assert len(solves) == 6
+
+
 @pytest.mark.parametrize(
     "damage", ["manifest", "duplicate", "malformed", "checksum", "extra", "oversized"]
 )

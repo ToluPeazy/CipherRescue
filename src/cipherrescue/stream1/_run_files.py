@@ -18,6 +18,9 @@ from .serialization import canonical_json
 _FILES = ("results.jsonl", "manifest.json", "corpus.jsonl", "corpus.txt", "summary.csv")
 _MAX_ROW = 16_384
 _DEVICE = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]", re.I)
+_STAGED = re.compile(
+    r"\.stream1-(?:" + "|".join(map(re.escape, _FILES)) + r")-\w+\.partial"
+)
 
 
 def _check_path(path: Path, *, directory: bool) -> None:
@@ -30,6 +33,14 @@ def _check_path(path: Path, *, directory: bool) -> None:
     reparse = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
     if reparse or not (stat.S_ISDIR(info.st_mode) if directory else regular):
         raise ValueError("Unsafe output path, link or non-regular file")
+
+
+def _stale(out: Path) -> list[Path]:
+    """Find staged files that a hard kill left behind, refusing any link."""
+    paths = [path for path in out.iterdir() if _STAGED.fullmatch(path.name)]
+    for path in paths:
+        _check_path(path, directory=False)
+    return paths
 
 
 def prepare(
@@ -65,12 +76,17 @@ def prepare(
             raise ValueError("Missing or incompatible run manifest")
         if path.read_bytes() != expected.encode():
             raise ValueError("Resume requires an identical run manifest")
+        for leftover in _stale(out):
+            leftover.unlink(missing_ok=True)
         return
     out.mkdir(parents=True, exist_ok=True)
     if overwrite:
+        leftovers = _stale(out)
         # Remove the old journal first, so no new manifest can inherit old rows.
         for name in _FILES:
             (out / name).unlink(missing_ok=True)
+        for leftover in leftovers:
+            leftover.unlink(missing_ok=True)
     elif any(out.iterdir()):
         raise ValueError("Output directory is not empty. Use --resume or --overwrite")
     with staged(path) as stream:
@@ -81,7 +97,13 @@ def prepare(
 def staged(path: Path) -> Iterator[IO[str]]:
     """Publish a derived archive or summary only once its stream is complete."""
     stream = NamedTemporaryFile(
-        mode="w", encoding="utf-8", newline="\n", dir=path.parent, delete=False
+        mode="w",
+        encoding="utf-8",
+        newline="\n",
+        dir=path.parent,
+        prefix=f".stream1-{path.name}-",
+        suffix=".partial",
+        delete=False,
     )
     temporary = Path(stream.name)
     try:
