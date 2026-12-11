@@ -55,9 +55,11 @@ def _stale(out: Path) -> list[Path]:
 def _is_run(path: Path, manifest: dict[str, object]) -> bool:
     """Recognise a manifest with exactly the keys and schema this code writes."""
     try:
-        if path.stat().st_size > _MAX_ROW:
+        with path.open("rb") as stream:
+            data = stream.read(_MAX_ROW + 1)
+        if len(data) > _MAX_ROW:
             return False
-        found = json.loads(path.read_bytes())
+        found = json.loads(data)
     except (OSError, ValueError, RecursionError):
         return False
     schema = manifest["schema_version"]

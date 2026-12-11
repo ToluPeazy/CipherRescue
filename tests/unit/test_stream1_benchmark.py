@@ -724,6 +724,31 @@ def test_overwrite_refuses_a_folder_that_is_not_a_stream1_run(
     assert not solves
 
 
+def test_overwrite_bounds_the_manifest_it_reads_not_the_size_it_was_told(
+    tmp_path: Path, solves: list[SCPRInstance], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "foreign"
+    out.mkdir()
+    (out / "results.jsonl").write_bytes(b"someone else's data\n")
+    ours = canonical_json(benchmark._manifest(SMOKE_GRID, True, None)).encode()
+    (out / "manifest.json").write_bytes(ours + b" " * 16_384)
+    before = {path.name: path.read_bytes() for path in out.iterdir()}
+    stat = Path.stat
+
+    # The manifest grows after its size is read.
+    def shrunk(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        info = stat(self, follow_symlinks=follow_symlinks)
+        if self.name != "manifest.json":
+            return info
+        return os.stat_result((*info[:6], len(ours), *info[7:10]))
+
+    monkeypatch.setattr(Path, "stat", shrunk)
+    with pytest.raises(ValueError, match="Stream 1"):
+        benchmark.run(out, smoke=True, overwrite=True)
+    assert {path.name: path.read_bytes() for path in out.iterdir()} == before
+    assert not solves
+
+
 def test_overwrite_replaces_a_stream1_run_made_with_other_settings(
     tmp_path: Path, solves: list[SCPRInstance]
 ) -> None:
