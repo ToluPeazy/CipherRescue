@@ -731,8 +731,8 @@ on Windows.
 | 3. C3 agreement | Pass | Known answers for ties, cheaper, costlier and invalid covers, AND pairs included. One label covers ties and cheaper alternatives (open decision 7). |
 | 4. Grid | Pass | 675 cells and 13,500 instances. Run time and disk are now measured, below. The smoke cells repeat three research cells; DESIGN.md says so. |
 | 5. Archives | Pass | Exact round trip. Loaders accept only the canonical encoding. 20,000 fuzzed inputs per loader per Python raised only `ValueError`. Version 1 archives are rejected. |
-| 6. Harness | Pass | `ilp_approx` and `greedy` are never certified. Resume checks every kept row against its regenerated instance; 1,350 genuine rows per Python passed and 13 of 16 forgeries were refused. The three accepted keep the row consistent, and one relabels the solver phase, which cannot be recomputed without solving. All path attacks were refused. Open: decisions 3 to 6. |
-| 7. Unit tests | Pass | 777 passed and 3 strict xfails on three Pythons, run separately by three reviewers. Total coverage 93%, new modules 97–100%, `scpr/lp_solver` 91%. No new suppressions. The mutation run used an earlier tree, not the final one. |
+| 6. Harness | Pass | `ilp_approx` and `greedy` are never certified. Resume checks every kept row against its regenerated instance; 1,350 genuine rows per Python passed and 13 of 16 forgeries were refused. The three accepted keep the row consistent, and one relabels the solver phase, which cannot be recomputed without solving. A later external review found a costlier cover accepted as an alternative, fixed in `079d0bb`. All path attacks were refused. Open: decisions 3 to 6. |
+| 7. Unit tests | Pass | 780 passed and 3 strict xfails on three Pythons at `079d0bb`; 777 at `26b8312`, run separately by three reviewers. Total coverage 93%, new modules 97–100%, `scpr/lp_solver` 91%. No new suppressions. The mutation run used an earlier tree, not the final one. |
 | 8. Specification | Pass | The `.tex` is unchanged (SHA-256 `11372738…c4ae`). DESIGN.md cites spec lines and lists 11 departures. Each OLD line in SPEC_EDITS.md occurs once, at its stated line. |
 | 9. Build notes | Pass | Build-time sections are marked as the `2569025` record and corrected where they would mislead. This section states what the review ran and found. |
 
@@ -757,6 +757,7 @@ on Windows.
 | DESIGN.md: run time missing, departures undeclared, density comparability, smoke independence, worktree provenance, unchecked solver outputs on resume | Updated | `4b4985e`, `48e38ed`, `26b8312`, `d7dd074` |
 | BUILD_NOTES.md: self-verdicts and build-time statements read as current | Marked as the `2569025` record and corrected | `0c8ea34` |
 | Specification errata (gap sign, certificate argument, undefined density, "known optimum") | Proposed in SPEC_EDITS.md. `.tex` unchanged | `362c592` |
+| Resume accepted a row labelled an equal or cheaper alternative whose cover cost more than the plant, or whose objective was null (external review at `732f073`) | The label now needs a cover with a finite cost no higher than the plant's, recomputed from the instance. All 1,350 genuine rows, 220 of them alternatives, still pass | `079d0bb` |
 
 ### Decisions taken during the review
 
@@ -862,14 +863,15 @@ python -m cipherrescue.stream1.benchmark --smoke --out stream1-output/smoke-chec
 ```
 
 On Linux with Python 3.11.18, 3.12.3 and 3.13.18, at the last code commit
-(`26b8312`; later commits change documentation only): ruff and format clean
-(49 files), mypy strict clean on `src/` (28 files) and on `src/` plus the new
-tests (34 files), 777 passed and 3 strict xfails, total coverage 93%. Coverage
-of the new and changed modules: `parametric` 99%, `serialization` 98%,
-`benchmark` 97%, `_run_files` 99%, `grid` 100%, `scpr/lp_solver` 91%. The 13
-test files on `main` pass unchanged (175 tests). A fresh clone with fresh
-lockfile venvs gave the same counts. The built wheel's 28 modules match the
-tree. CI (Ubuntu, Python 3.11 to 3.13) runs when a pull request to `main`
+(`079d0bb`): ruff and format clean (49 files), mypy strict clean on `src/`
+(28 files) and on `src/` plus the new tests (34 files), 780 passed and 3
+strict xfails, total coverage 93%. Coverage of the new and changed modules:
+`parametric` 99%, `serialization` 98%, `benchmark` 97%, `_run_files` 99%,
+`grid` 100%, `scpr/lp_solver` 91%. The 13 test files on `main` pass
+unchanged (175 tests). At `26b8312`, before that last fix, a fresh clone with
+fresh lockfile venvs gave the same results (777 passed then), and the built
+wheel's 28 modules matched the tree. Neither check was repeated at `079d0bb`.
+CI (Ubuntu, Python 3.11 to 3.13) runs when a pull request to `main`
 opens and has not run on this branch. No gate was run on Windows.
 
 ### Open decisions
@@ -881,7 +883,7 @@ smoke run.
 | --- | --- | --- |
 | 1 | Apply SPEC_EDITS.md | E1–E3 and E5–E8 are needed. E4 applies while `certified` counts exact answers with a positive gap, as implemented. E9 and E10 are optional. Apply them in a separate specification commit. Until then DESIGN.md lists every departure. |
 | 2 | The two original solver limits: the forced-reason failure and the greedy fallback's AND handling | Defer and keep the strict xfails: no generated instance reaches either, and the harness never certifies such a row. Or fix them in a separate engine change before S-03. |
-| 3 | `--smoke --overwrite` replaces a full-run folder | Refuse unless the grid hash and `smoke` flag match. Or accept: a full run takes about four minutes to repeat, and the S-03 commands use a fresh folder. |
+| 3 | Overwrite recognises a Stream 1 folder by its manifest's keys and schema version only, so `--smoke --overwrite` replaces a full run and a lookalike manifest passes. Only the six managed files and staged leftovers are deleted | Refuse unless the grid hash and `smoke` flag match. Or accept: a full run takes about four minutes to repeat, and the S-03 commands use a fresh folder. |
 | 4 | Manifest `schema_version` stays 1 although `solver_options` was added | Bump to 2 before any S-03 result is published: a code change and a re-gate. Or keep 1: old run folders fail resume and must be removed by hand, as now. |
 | 5 | Resume follows a symlink swapped in after the path check (no `O_NOFOLLOW`) | Accept under the single-writer model. Or add `O_NOFOLLOW` on POSIX; Windows has no equivalent. |
 | 6 | File modes: `results.jsonl` follows the umask (usually 0644); the other managed files are 0600 | Make them consistent. 0600 suits a private machine, the umask a shared results folder. |
@@ -889,4 +891,4 @@ smoke run.
 | 8 | Provenance: `git_commit` is null in a linked worktree or wheel install, a dirty tree is not recorded, NumPy's version is not in the manifest | Warn on stderr and record both. Or keep the documented rule: run S-03 from a clean, normal checkout. |
 | 9 | Version 1 archives are rejected | Keep: no version 1 result is meant for publication. Or add read support. |
 | 10 | No per-instance ILP time limit and no progress output | Keep: the slowest sampled instance took 557 ms. Or add both; a time limit changes what an exact phase means. |
-| 11 | Low priority | Make `MIP_OPTIONS` read-only. Widen the exception handling in `_highs_version`. Reword the "traversal" message for POSIX names such as `a:b`. Check `solution.instance` in `evaluate`. Add a coverage threshold and mypy on tests to CI. Trim the builder's workflow narrative in this file. |
+| 11 | Low priority | Make `MIP_OPTIONS` read-only. Widen the exception handling in `_highs_version`. Keep Windows naming rules on Linux for portability, or apply them only on Windows; reword the "traversal" message for names such as `a:b` either way. Check `solution.instance` in `evaluate`. Add a coverage threshold and mypy on tests to CI. Trim the builder's workflow narrative in this file. |

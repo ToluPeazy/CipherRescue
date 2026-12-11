@@ -429,7 +429,10 @@ row object without the checksum itself, with nine decimal places. This
 helps detect accidental corruption. Neither hash authenticates its input.
 
 Use a single writer and a trusted local parent directory. The output path
-must avoid parent traversal, links and reparse points. The six managed files
+must avoid parent traversal, links and reparse points. Windows naming rules
+apply on every platform, so a folder name with a colon, a trailing dot or
+space, or a device name such as `aux` is refused on Linux too. A run folder
+can therefore be copied to Windows unchanged. The six managed files
 must be regular files with a single link. On resume the manifest must match,
 including its source revision and solver options. The runner retains the
 complete LF-terminated prefix of result records, discards a torn last record
@@ -437,7 +440,9 @@ and regenerates the deterministic archives and summary. A complete row does
 not require another solve. Each kept row must match the regenerated instance:
 exact keys and JSON types, selected IDs drawn from the instance, C1 and C3
 recomputed with AND semantics, the planted cost, and the implications between
-the flags. A row that fails is refused with an error rather than repaired.
+the flags. A row labelled an equal or cheaper alternative must be a cover
+with a finite cost no higher than the plant's. A row that fails is refused
+with an error rather than repaired.
 The solver's own outputs, its phase, LP bound and wall time, cannot be
 recomputed without solving again. A deliberate edit to them that keeps the
 row consistent is accepted, for example relabelling a `greedy` row as
@@ -447,7 +452,9 @@ Archives and the summary are written to temporary files named
 check and remove such leftovers from a killed run. They refuse a link or a
 non-regular file. A missing or edited `.gitignore` is restored on resume.
 Explicit overwrite applies only to managed files and leftovers, and only in
-an empty folder or a Stream 1 run folder.
+an empty folder or a Stream 1 run folder. The archives, manifest, summary and
+`.gitignore` are created owner-only (0600 on POSIX) through those temporary
+files; `results.jsonl` follows the umask.
 
 ## Departures from the specification
 
