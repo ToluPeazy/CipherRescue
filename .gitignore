@@ -79,3 +79,6 @@ testdata/*.raw
 
 # ── Docker ────────────────────────────────────────────────────────────────────
 .dockerignore
+
+# Stream 1 generated archives, manifests and local runs
+/stream1-output/

@@ -53,6 +53,13 @@ from .types import Reason, SCPRInstance, Signal
 
 logger = logging.getLogger(__name__)
 
+# HiGHS MIP options for solve_ilp, also recorded in Stream 1 run manifests.
+# The default relative gap of 1e-4 let a near-tie cover above the optimum be
+# reported as optimal. SciPy's linprog names only mip_rel_gap and mip_max_nodes;
+# mip_abs_gap and mip_feasibility_tolerance reach HiGHS only with a warning, so
+# their 1e-6 defaults remain and a cover at most 1e-6 dearer is still possible.
+MIP_OPTIONS = {"mip_rel_gap": 0.0}
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Result types
@@ -217,7 +224,7 @@ def solve_ilp(A: ThesisSCPR) -> ILPResult:
         bounds=bounds,
         method="highs",
         integrality=integrality,
-        options={"disp": False},
+        options={"disp": False, **MIP_OPTIONS},
     )
 
     if result.status not in (0, 1):
