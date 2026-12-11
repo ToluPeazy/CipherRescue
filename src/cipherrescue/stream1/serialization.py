@@ -2,6 +2,8 @@
 
 Both forms store complete covering pairs, preserving the AND of their reasons.
 The schema and the generation algorithm have independent version numbers.
+Each sample has exactly one accepted encoding per form: the loaders reject any
+input that the matching dump function would not write byte for byte.
 See docs/stream1/DESIGN.md for the grammar and the incidence convention.
 """
 
@@ -206,8 +208,18 @@ def _restore(
     return Sample(cell, index, seed, GENERATOR_VERSION, truth, instance)
 
 
+def _canonical(sample: Sample, data: str, encoded: str) -> Sample:
+    if encoded != data:
+        raise ValueError("record is not the canonical encoding of its sample")
+    return sample
+
+
 def loads_json(data: str) -> Sample:
-    """Read one JSON object, rejecting malformed or inconsistent corpus data."""
+    """Read one canonical JSON Lines record, given without its trailing LF.
+
+    Reject malformed or inconsistent corpus data, then any other spelling of a
+    valid record (whitespace, key order, number format, escapes).
+    """
     if len(data) > _MAX_CHARS:
         raise ValueError("JSON record too large")
     record = _parse(data)
@@ -216,11 +228,16 @@ def loads_json(data: str) -> Sample:
     signals = record.pop("signals", None)
     reasons = record.pop("reasons", None)
     pairs = record.pop("pairs", None)
-    return _restore(record, signals, reasons, pairs)
+    sample = _restore(record, signals, reasons, pairs)
+    return _canonical(sample, data, dumps_json(sample))
 
 
 def loads_text(data: str) -> Sample:
-    """Read one complete SCPR block through the same checks as the JSON reader."""
+    """Read one canonical SCPR block, including the LF after END.
+
+    Apply the JSON reader's checks, then reject any other spelling of a valid
+    block (line ends, spacing, number format, escapes).
+    """
     if len(data) > _MAX_CHARS:
         raise ValueError("SCPR record too large")
     lines = data.splitlines()
@@ -247,4 +264,5 @@ def loads_text(data: str) -> Sample:
             pairs.append([left.split(), right.split()])
         else:
             raise ValueError("unexpected SCPR row")
-    return _restore(metadata, signals, reasons, pairs)
+    sample = _restore(metadata, signals, reasons, pairs)
+    return _canonical(sample, data, dumps_text(sample))

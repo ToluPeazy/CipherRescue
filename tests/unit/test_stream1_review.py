@@ -515,11 +515,13 @@ _HOSTILE_JSON: dict[str, Callable[[str], str]] = {
 @pytest.mark.parametrize("case", sorted(_HOSTILE_JSON))
 def test_json_loader_rejects_hostile_records(victim: Sample, case: str) -> None:
     line = dumps_json(victim)
-    assert loads_json(json.dumps(json.loads(line))) == victim
+    assert loads_json(line) == victim
     hostile = _HOSTILE_JSON[case](line)
     assert hostile != line
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as rejected:
         loads_json(hostile)
+    # A field check must fire before the final canonical-encoding check.
+    assert "canonical" not in str(rejected.value)
 
 
 def _swap_first(prefix: str, replacement: str) -> Callable[[str], str]:
@@ -614,8 +616,9 @@ def test_text_loader_rejects_hostile_records(victim: Sample, case: str) -> None:
     text = dumps_text(victim)
     hostile = _HOSTILE_TEXT[case](text)
     assert hostile != text
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as rejected:
         loads_text(hostile)
+    assert "canonical" not in str(rejected.value)
 
 
 def _describe(sample: Sample, description: str) -> Sample:

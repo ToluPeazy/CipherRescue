@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+from collections.abc import Callable
 from dataclasses import asdict
 from decimal import Decimal
 
 import pytest
 
-from cipherrescue.stream1.grid import SMOKE_GRID
+from cipherrescue.stream1.grid import DEFAULT_GRID, SMOKE_GRID
 from cipherrescue.stream1.parametric import Cell, Sample, generate_cell
 from cipherrescue.stream1.serialization import (
     canonical_json,
@@ -55,6 +57,91 @@ def test_archives_round_trip_exactly(cell: Cell) -> None:
         assert loads_json(line) == loads_text(text) == original
         assert dumps_text(loads_json(line)) == text
         assert dumps_json(loads_text(text)) == line
+
+
+def test_first_sample_of_every_grid_cell_round_trips() -> None:
+    for cell in DEFAULT_GRID:
+        sample = next(iter(generate_cell(cell)))
+        line, text = dumps_json(sample), dumps_text(sample)
+        assert loads_json(line) == loads_text(text) == sample
+
+
+def _seven_place_cost(line: str) -> str:
+    token = f"{json.loads(line)['reasons'][0][2]:.6f}"
+    return line.replace(f",{token}]", f",{token}0]", 1)
+
+
+# Each variant decodes to the same JSON value as the canonical line.
+_NON_CANONICAL_JSON: dict[str, Callable[[str], str]] = {
+    "leading space": lambda line: " " + line,
+    "trailing space": lambda line: line + " ",
+    "trailing LF": lambda line: line + "\n",
+    "trailing CRLF": lambda line: line + "\r\n",
+    "space after comma": lambda line: line.replace(",", ", ", 1),
+    "space after colon": lambda line: line.replace(":", ": ", 1),
+    "reordered keys": lambda line: (
+        '{"schema_version":1,' + line[1:].replace(',"schema_version":1', "", 1)
+    ),
+    "short density": lambda line: line.replace(":0.600000,", ":0.6,", 1),
+    "exponent density": lambda line: line.replace(":0.600000,", ":6e-1,", 1),
+    "seven-place density": lambda line: line.replace(":0.600000,", ":0.6000000,", 1),
+    "seven-place cost": _seven_place_cost,
+    "escaped ASCII description": lambda line: line.replace(
+        '"Synthetic', '"\\u0053ynthetic', 1
+    ),
+    "escaped ASCII ID": lambda line: line.replace('"S01"', '"\\u005301"', 1),
+    "escaped solidus": lambda line: line.replace("MBR/GPT", "MBR\\/GPT", 1),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_NON_CANONICAL_JSON))
+def test_json_loader_accepts_only_the_canonical_encoding(
+    sample: Sample, case: str
+) -> None:
+    line = dumps_json(sample)
+    variant = _NON_CANONICAL_JSON[case](line)
+    assert variant != line and json.loads(variant) == json.loads(line)
+    with pytest.raises(ValueError, match="canonical"):
+        loads_json(variant)
+
+
+def _row(pattern: str, replacement: str) -> Callable[[str], str]:
+    """Rewrite the first row the pattern matches, keeping every value."""
+
+    def build(text: str) -> str:
+        rows = text.split("\n")
+        index = next(i for i, row in enumerate(rows) if re.search(pattern, row))
+        rows[index] = re.sub(pattern, replacement, rows[index], count=1)
+        return "\n".join(rows)
+
+    return build
+
+
+_NON_CANONICAL_TEXT: dict[str, Callable[[str], str]] = {
+    "CRLF line ends": lambda text: text.replace("\n", "\r\n"),
+    "form feed line ends": lambda text: text.replace("\n", "\f"),
+    "no LF after END": lambda text: text.removesuffix("\n"),
+    "two spaces after META": _row(r"^META ", "META  "),
+    "short META density": _row(r":0\.600000,", ":0.6,"),
+    "trailing space on a signal row": _row(r"^(S .*)$", r"\1 "),
+    "trailing space on a reason row": _row(r"^(R .*)$", r"\1 "),
+    "trailing space on a pair row": _row(r"^(P .*)$", r"\1 "),
+    "seven-place cost": _row(r"^(R F01 \d+\.\d{6}) ", r"\g<1>0 "),
+    "escaped ASCII description": _row(r'^S S01 "Synthetic', r'S S01 "\\u0053ynthetic'),
+    "tab between pair signals": _row(r"^(P S\d+) (?=S)", "\\1\t"),
+    "two spaces between pair reasons": _row(r"(\| F\d+) (?=F)", r"\1  "),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_NON_CANONICAL_TEXT))
+def test_text_loader_accepts_only_the_canonical_encoding(
+    sample: Sample, case: str
+) -> None:
+    text = dumps_text(sample)
+    variant = _NON_CANONICAL_TEXT[case](text)
+    assert variant != text
+    with pytest.raises(ValueError, match="canonical"):
+        loads_text(variant)
 
 
 def test_json_schema_and_numeric_precision(sample: Sample) -> None:
