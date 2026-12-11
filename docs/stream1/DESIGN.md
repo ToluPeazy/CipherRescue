@@ -212,12 +212,33 @@ On `DEFAULT_GRID`, 118 of the 225 adversarial cells have a gadget and 107 do
 not. The 107 are all 75 cells with k = 1, plus 32 cells with k ≥ 2. In those
 32, the blocks are too small, the budget is too low, or trap priority
 applies. Trap priority removes the gadget from ten cells with r = 7 and
-k = 3. An LP gap can also appear without a gadget. The engine relaxes an AND
-pair as `t ≤ min(y_a, y_b)`, so a fractional filler counts once in every
-conjunction it joins. One example: at n = 5, r = 7, d = 0.6 and k = 3, the
-LP bound is 2.99667 against a plant cost of 3. C2 flags such rows for
-review. These are construction properties, checked on generated samples.
-They are not benchmark results.
+k = 3.
+
+Most of the adversarial LP gap does not come from the gadget. The engine
+relaxes an AND pair as `t ≤ min(y_a, y_b)`. The reserved filler also covers
+every signal on its own, and it sits in every dense-cell conjunction. A
+signal covered by m such conjunctions can therefore be paid for with
+`y = 1/(m + 1)` of that filler, and the LP reuses the same fraction m + 1
+times. Review diagnostics on two samples per cell found the following.
+
+- With the AND pairs removed, the gap is exactly 0.1 in every gadget sample
+  and 0 in every other adversarial sample. The gadget works as designed.
+- With them, AND pairs opened part of the gap in 109 of 450 adversarial
+  samples: none at d = 0.1, 33 at d = 0.35 and 76 at d = 0.6. This happens
+  in k = 1 cells too, which have no gadget.
+- In gadget cells the conjunctions account for about 0.26 of a mean gap of
+  0.36.
+- The LP bound can fall to about a quarter of the optimum. At n = 35, r = 35,
+  d = 0.6 and k = 1 it is 0.256 against 1.0, and at n = 50, r = 35,
+  d = 0.6 and k = 3 it is 0.80 against 3.0.
+
+This is a genuine integrality gap of the engine's AND formulation, not a
+defect, and C2 flags every such row for review. Uniform and Gaussian AND
+pairs show the same weakness to a lesser degree. Analyses that attribute δ
+to the gadget should therefore also report a gadget-only gap: the LP with
+AND pairs removed, which is 0.1 per gadget. These figures describe the
+construction, measured on generated samples with two solves per cell. They
+are not benchmark results.
 
 ## Per-instance checks
 
@@ -424,6 +445,6 @@ specification where a change there is needed. The `.tex` source is unchanged.
 | 487–500, 571–578 | SCPR definition and P-ILP without conjunctive reason sets | Covering pairs (A_i, R_i) with AND semantics, linearised in the ILP and LP | The engine's (U, R, E) model. C1 checks every factor of an AND. |
 | 1508 | "Entailment density" 0.1–0.6, undefined | D = (I − n) / (n(r − 1)) over distinct incidences | Raw density cannot reach 0.1 at r = 7. Not comparable across r (see Density and construction). |
 | 1510 | 1, 2 or 3 concurrent ground-truth modes | 1, 2 or 3 distinct base modes F01–F07 | A composite label names several base modes, so planting one would blur k. |
-| 1695–1696, 607 | Adversarial costs maximise greedy's ratio. Figure shows δ = 0.72 | Greedy traps in every cell. Odd-cycle gadget (δ ≥ 0.1) only in 118 of 225 adversarial cells, never for k = 1 | Traps take priority where one block cannot carry both. The 0.72 figure is illustrative and is not produced by the corpus. |
+| 1695–1696, 607 | Adversarial costs maximise greedy's ratio. Figure shows δ = 0.72 | Greedy traps in every cell. Odd-cycle gadget (δ ≥ 0.1) only in 118 of 225 adversarial cells, never for k = 1. Dense cells add a larger LP gap from the AND relaxation | Traps take priority where one block cannot carry both. The 0.72 figure is illustrative and is not produced by the corpus. |
 | 1835–1846, 1815–1819 | Reason-per-line text schema and an optional Python-specific export | Versioned JSON Lines and a pair-per-line text grammar. No pickle | The reason-per-line schema cannot hold an AND. Executable deserialisation is excluded on security grounds. |
 | 1785–1826 | Public generator, web service and custom costs | Local library and CLI only | Separate later work. |
