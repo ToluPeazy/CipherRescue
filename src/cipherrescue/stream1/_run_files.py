@@ -50,6 +50,23 @@ def _stale(out: Path) -> list[Path]:
     return paths
 
 
+def _is_run(path: Path, manifest: dict[str, object]) -> bool:
+    """Recognise a manifest with exactly the keys and schema this code writes."""
+    try:
+        if path.stat().st_size > _MAX_ROW:
+            return False
+        found = json.loads(path.read_bytes())
+    except (OSError, ValueError, RecursionError):
+        return False
+    schema = manifest["schema_version"]
+    return (
+        isinstance(found, dict)
+        and found.keys() == manifest.keys()
+        and type(found["schema_version"]) is type(schema)
+        and found["schema_version"] == schema
+    )
+
+
 def prepare(
     out: Path, manifest: dict[str, object], *, resume: bool, overwrite: bool
 ) -> None:
@@ -89,6 +106,10 @@ def prepare(
         return
     out.mkdir(parents=True, exist_ok=True)
     if overwrite:
+        if any(out.iterdir()) and not _is_run(path, manifest):
+            raise ValueError(
+                "Overwrite refused: the folder is neither empty nor a Stream 1 run"
+            )
         leftovers = _stale(out)
         # Remove the old journal first, so no new manifest can inherit old rows.
         for name in _FILES:

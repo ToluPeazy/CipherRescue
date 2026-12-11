@@ -591,14 +591,59 @@ def test_overwrite_is_explicit_and_only_replaces_managed_files(
         benchmark.run(tmp_path, smoke=True)
     with pytest.raises(ValueError):
         benchmark.run(tmp_path, smoke=True, resume=True)
+    with pytest.raises(ValueError, match="Stream 1"):
+        benchmark.run(tmp_path, smoke=True, overwrite=True)
     assert not solves
+    other.unlink()
     benchmark.run(tmp_path, smoke=True, overwrite=True)
+    other.write_bytes(b"retain")
     with pytest.raises(ValueError):
         benchmark.run(tmp_path, smoke=True)
     benchmark.run(tmp_path, smoke=True, overwrite=True)
     assert len(solves) == 12
     assert len(_rows(tmp_path)) == 6
     assert other.read_bytes() == b"retain"
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    ["absent", "not JSON", "foreign", "list", "other schema", "oversized"],
+)
+def test_overwrite_refuses_a_folder_that_is_not_a_stream1_run(
+    tmp_path: Path, solves: list[SCPRInstance], manifest: str
+) -> None:
+    out = tmp_path / "foreign"
+    out.mkdir()
+    (out / "results.jsonl").write_bytes(b"someone else's data\n")
+    ours = benchmark._manifest(SMOKE_GRID, True, None)
+    content = {
+        "absent": None,
+        "not JSON": b"{unfinished",
+        "foreign": b'{"tool": "other", "version": 3}\n',
+        "list": b"[]\n",
+        "other schema": canonical_json({**ours, "schema_version": 2}).encode(),
+        "oversized": b"{" + b" " * 16_384 + b"}",
+    }[manifest]
+    if content is not None:
+        (out / "manifest.json").write_bytes(content)
+    before = {path.name: path.read_bytes() for path in out.iterdir()}
+    with pytest.raises(ValueError, match="Stream 1"):
+        benchmark.run(out, smoke=True, overwrite=True)
+    assert {path.name: path.read_bytes() for path in out.iterdir()} == before
+    assert not solves
+
+
+def test_overwrite_replaces_a_stream1_run_made_with_other_settings(
+    tmp_path: Path, solves: list[SCPRInstance]
+) -> None:
+    benchmark.run(tmp_path, smoke=True)
+    path = tmp_path / "manifest.json"
+    manifest = json.loads(path.read_bytes())
+    manifest.update(smoke=False, cells=675, git_commit="a" * 40)
+    path.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    benchmark.run(tmp_path, smoke=True, overwrite=True)
+    assert json.loads(path.read_bytes())["smoke"] is True
+    assert len(solves) == 12
 
 
 def test_cli_rejects_traversal_and_conflicting_flags(tmp_path: Path) -> None:
