@@ -4,18 +4,25 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+import math
 import random
 import statistics
 from dataclasses import asdict, replace
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal, DefaultContext, Inexact
+from fractions import Fraction
 
 import pytest
 
+from cipherrescue.scpr.lp_solver import solve_lp
 from cipherrescue.scpr.types import CoveringPair, Reason, SCPRInstance, Signal
 from cipherrescue.stream1.grid import DEFAULT_GRID, SMOKE_GRID
 from cipherrescue.stream1.parametric import (
     GENERATOR_VERSION,
     Cell,
+    Sample,
+    _plan,
+    _split,
+    _trap_cost,
     density,
     derive_seed,
     generate_cell,
@@ -136,31 +143,152 @@ def test_density_counts_distinct_incidences_in_overlapping_conjunctions() -> Non
     assert density(example) == 3 / 4
 
 
-@pytest.mark.parametrize("modes", [1, 2, 3])
-@pytest.mark.parametrize("level", [0.1, 0.15, 0.6])
-def test_adversarial_optimum_by_exhaustion(level: float, modes: int) -> None:
-    cell = Cell(5, 7, level, "adversarial", modes, instances=1)
-    (sample,) = generate_cell(cell)
-    instance, truth = sample.instance, sample.ground_truth
-    costs = instance.costs
-    assert all(costs[r] == 1 for r in truth)
-    (lure,) = (r for r in instance.reasons - truth if costs[r] != 2 * modes)
-    decoy = frozenset({lure})
-    if level == 0.1:
-        assert costs[lure] == 0.01
-        assert len(_cover(instance, decoy)) == min(3, 5 - modes)
-        expected = truth
-    else:
-        # At 0.15 the exact half-up budget is 5, just enough for a full cover.
-        assert costs[lure] == modes - 0.01
-        assert _cover(instance, decoy) == instance.universe
-        expected = decoy
+_SMALL = [
+    Cell(n, 7, level, "adversarial", modes, instances=2)
+    for n in (5, 10, 20)
+    for level in (0.1, 0.15, 0.35, 0.6)
+    for modes in (1, 2, 3)
+]
+_ADVERSARIAL = [cell for cell in DEFAULT_GRID if cell.distribution == "adversarial"]
+# Trap priority removes the gadget from ten r = 7, k = 3 cells; 107 have none.
+_GADGET_CELLS = 118
 
-    for size in range(1, instance.r + 1):
-        for subset in itertools.combinations(instance.reasons, size):
-            selected = frozenset(subset)
-            if selected != expected and _cover(instance, selected) == instance.universe:
-                assert sum(costs[r] for r in selected) > sum(costs[r] for r in expected)
+
+def _id(cell: Cell) -> str:
+    return f"n{cell.signal_count}-r{cell.reason_count}-d{cell.density}-k{cell.modes}"
+
+
+@pytest.mark.parametrize("cell", _SMALL, ids=_id)
+def test_adversarial_plant_is_the_unique_optimum_by_exhaustion(cell: Cell) -> None:
+    for sample in generate_cell(cell):
+        instance, truth = sample.instance, sample.ground_truth
+        costs = instance.costs
+        plant = math.fsum(costs[r] for r in truth)
+        assert plant == cell.modes
+        for size in range(1, instance.r + 1):
+            for subset in itertools.combinations(instance.reasons, size):
+                selected = frozenset(subset)
+                if (
+                    selected != truth
+                    and _cover(instance, selected) == instance.universe
+                ):
+                    assert math.fsum(costs[r] for r in selected) > plant
+
+
+def _structure(sample: Sample) -> bool:
+    """Check the witness and gadget argument; return whether a gadget exists.
+
+    A cover without a planted reason must either pay for a filler (2k > k)
+    or, in the one gadget block, buy at least two 0.6 reasons (1.2 > 1).
+    """
+    instance, truth, k = sample.instance, sample.ground_truth, sample.cell.modes
+    costs, pairs = instance.costs, instance.covering_pairs
+    fillers = {r for r in instance.reasons if costs[r] == 2 * k}
+    cheap = instance.reasons - truth - fillers
+    assert all(costs[r] == 1 for r in truth)
+    assert all(0 < costs[r] < 1 for r in cheap)
+    for pair in pairs:
+        if len(pair.reason_set) > 1:
+            # Conjunctions are one cheap reason and the reserved filler.
+            assert len(pair.reason_set) == 2 and len(pair.reason_set & fillers) >= 1
+            assert not pair.reason_set & truth
+    blocks = [p.covering_set for p in pairs if p.reason_set <= truth]
+    assert len(blocks) == k and set().union(*blocks) == instance.universe
+    assert sum(map(len, blocks)) == instance.n
+    gadgets = 0
+    for block in blocks:
+        rivals = [p for p in pairs if p.reason_set <= cheap and p.covering_set & block]
+        if block - {s for p in rivals for s in p.covering_set}:
+            continue  # a witness: no cheap pair covers it
+        gadgets += 1
+        assert len(rivals) == 3 and all(p.covering_set < block for p in rivals)
+        assert all(costs[r] == 0.6 for p in rivals for r in p.reason_set)
+    assert gadgets <= 1
+    return gadgets == 1
+
+
+def _greedy(instance: SCPRInstance) -> frozenset[Reason]:
+    """Pick the pair with the least added cost per newly covered signal."""
+    chosen: frozenset[Reason] = frozenset()
+    covered: set[Signal] = set()
+    while covered != instance.universe:
+        _, _, _, pair = min(
+            (
+                sum(map(Fraction, (instance.costs[r] for r in p.reason_set - chosen)))
+                / len(p.covering_set - covered),
+                sorted(r.name for r in p.reason_set),
+                sorted(s.name for s in p.covering_set),
+                p,
+            )
+            for p in instance.covering_pairs
+            if p.covering_set - covered
+        )
+        chosen |= pair.reason_set
+        covered = _cover(instance, chosen)
+    return chosen
+
+
+@pytest.mark.parametrize("cell", _ADVERSARIAL, ids=_id)
+def test_adversarial_structure_misleads_greedy_and_the_lp(cell: Cell) -> None:
+    sample = next(iter(generate_cell(cell)))
+    instance = sample.instance
+    gadget = _structure(sample)
+    # Every grid cell has at least one trap or a gadget below the plant's price.
+    costs = instance.costs
+    assert any(all(costs[r] < 1 for r in p.reason_set) for p in instance.covering_pairs)
+    chosen = _greedy(instance)
+    assert math.fsum(costs[r] for r in chosen) > cell.modes
+    if gadget:
+        assert solve_lp(instance).objective < cell.modes - 0.05
+
+
+def test_allocation_spends_every_adversarial_budget_exactly() -> None:
+    gadgets = 0
+    for cell in _ADVERSARIAL:
+        n, r, k = cell.signal_count, cell.reason_count, cell.modes
+        blocks = tuple(len(range(j, n, k)) for j in range(k))
+        target = Decimal(str(cell.density)) * n * (r - 1)
+        budget = int(target.to_integral_value(rounding=ROUND_HALF_UP))
+        plan = _plan(blocks, budget, r)
+        gadget = 0 if plan.gadget is None else 2 * blocks[plan.gadget]
+        assert gadget + sum(plan.allowances) + plan.fillers == budget
+        cheap = (0 if plan.gadget is None else 3) + sum(map(len, plan.traps))
+        assert cheap <= r - k - 1
+        # Filler singletons, then conjunctions with a cheap reason, absorb the rest.
+        assert plan.fillers <= n * (r - k) - gadget - sum(plan.allowances)
+        rows = zip(blocks, plan.allowances, plan.traps, strict=True)
+        for j, (m, a, sizes) in enumerate(rows):
+            assert sum(sizes) == a and all(size > 0 for size in sizes)
+            assert bool(a) == bool(sizes)
+            assert a == 0 if j == plan.gadget else a <= m - 1
+        if plan.gadget is not None:
+            gadgets += 1
+            needy = sum(m > 1 for j, m in enumerate(blocks) if j != plan.gadget)
+            assert k >= 2 and blocks[plan.gadget] >= 3 and budget >= gadget
+            assert r - k - 4 >= needy
+    assert (gadgets, len(_ADVERSARIAL)) == (_GADGET_CELLS, 225)
+
+
+def test_allocation_refuses_budgets_it_cannot_spend() -> None:
+    with pytest.raises(ValueError, match="non-planted"):
+        _plan((5,), 31, 7)
+    assert _plan((5,), 30, 7).fillers == 26
+    # Four blocks need four traps but only two cheap reasons exist.
+    with pytest.raises(ValueError, match="no cheap reason"):
+        _plan((2, 2, 2, 2), 4, 7)
+
+
+def test_trap_sizes_and_prices() -> None:
+    assert _split(5, 4, 4) == (Fraction(77, 60), (1, 1, 1, 1))
+    assert _split(5, 4, 2) == (Fraction(11, 10), (3, 1))
+    # (2, 2) and (3, 1) tie at 5/6; the smaller tuple wins.
+    assert _split(6, 4, 2) == (Fraction(5, 6), (2, 2))
+    for remaining in range(2, 51):
+        for size in range(1, remaining):
+            exact = Decimal(99 * size) / Decimal(100 * remaining)
+            rounded = exact.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+            assert _trap_cost(size, remaining) == float(rounded)
+    assert _trap_cost(3, 32) == 0.092813  # half up, where half even gives ...812
 
 
 def test_seed_is_local_and_independent_of_replication_count() -> None:
@@ -196,7 +324,7 @@ def test_gaussian_costs_ignore_the_process_decimal_defaults(
         for sample in generate_cell(cell):
             archive.update((dumps_json(sample) + "\n").encode("utf-8"))
     assert archive.hexdigest() == (
-        "06da6572afe6fce8f5fecf7c979e6e226ac07c0314207c1341637297db27defa"
+        "6f50abef5335914429a2717df946a5c97c6df66cd3c1f7a6410b5bc83ea616da"
     )
 
 

@@ -19,6 +19,7 @@ from cipherrescue.stream1.parametric import (
     generate_cell,
 )
 from cipherrescue.stream1.serialization import (
+    _MAX_CHARS,
     canonical_json,
     dumps_json,
     dumps_text,
@@ -47,8 +48,8 @@ def test_archive_bytes_are_reproducible() -> None:
     fingerprints = _archive_hashes()
     assert fingerprints == _archive_hashes()
     assert fingerprints == (
-        "06da6572afe6fce8f5fecf7c979e6e226ac07c0314207c1341637297db27defa",
-        "ac9e0a794ac4134700c9aa24628f09baebe9a4ce76da06e3438fece62b176d61",
+        "6f50abef5335914429a2717df946a5c97c6df66cd3c1f7a6410b5bc83ea616da",
+        "46640d6517aa9fbc7b8548c6f72779c396366aab691bdb38aca854f479c57030",
     )
 
 
@@ -68,6 +69,7 @@ def test_first_sample_of_every_grid_cell_round_trips() -> None:
     for cell in DEFAULT_GRID:
         sample = next(iter(generate_cell(cell)))
         line, text = dumps_json(sample), dumps_text(sample)
+        assert max(len(line), len(text)) < _MAX_CHARS
         assert loads_json(line) == loads_text(text) == sample
 
 

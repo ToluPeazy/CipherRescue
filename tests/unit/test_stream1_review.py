@@ -152,25 +152,29 @@ def test_and_pair_needs_every_member_in_evaluate() -> None:
 
 
 @pytest.mark.parametrize("modes", [1, 2, 3])
-def test_full_cover_lure_legitimately_beats_the_adversarial_plant(modes: int) -> None:
-    # At d = 0.6 the budget covers every signal, so the lure costs k - 0.01.
+def test_dense_adversarial_plant_is_certified_despite_an_lp_gap(modes: int) -> None:
+    # Generator v2 has no lure. At n = 5, d = 0.6 only k = 2 has a gadget,
+    # which lets the LP pay 0.9 for a block the plant covers at 1.0. Filler
+    # conjunctions can open a smaller integrality gap in any cell.
     (sample,) = generate_cell(Cell(5, 7, 0.6, "adversarial", modes, instances=1))
     instance, truth = sample.instance, sample.ground_truth
-    (lure,) = (r for r in instance.reasons - truth if instance.costs[r] < modes)
     solution = SCPRSolver().solve(instance)
-    assert solution.optimal_reasons == {lure}
+    assert solution.optimal_reasons == truth
+    assert solution.solver_phase in ("reduction", "ilp")
     checks = benchmark.evaluate(solution, truth)
-    assert checks["objective"] == pytest.approx(modes - 0.01, abs=1e-12)
+    assert checks["objective"] == pytest.approx(float(modes), abs=1e-12)
     assert checks["planted_cost"] == modes
-    assert checks["c1"] is True
-    assert checks["c3"] is False
-    assert checks["c3_classification"] == _ALTERNATIVE
-    assert checks["certified"] is True
+    assert (checks["c1"], checks["c3"], checks["certified"]) == (True, True, True)
+    assert checks["c3_classification"] is None
+    delta = checks["delta"]
+    assert isinstance(delta, float) and delta >= 0
+    if modes == 2:
+        assert delta > 0.05 and checks["c2_review"] is True
 
 
 @pytest.mark.parametrize("modes", [1, 2, 3])
-def test_partial_lure_never_displaces_the_adversarial_plant(modes: int) -> None:
-    # At d = 0.1 the 0.01 lure leaves a planted witness uncovered.
+def test_sparse_adversarial_traps_never_displace_the_plant(modes: int) -> None:
+    # At d = 0.1 cheap traps cover only non-witness signals.
     (sample,) = generate_cell(Cell(5, 7, 0.1, "adversarial", modes, instances=1))
     solution = SCPRSolver().solve(sample.instance)
     assert solution.optimal_reasons == sample.ground_truth
@@ -297,13 +301,13 @@ _PINNED = [
     ),
     (
         Cell(5, 7, 0.1, "adversarial", 3, instances=2),
-        "99c5bbdf309c06f43701a1bccfa0ad51802b6f58d9d20ca773a84cbb095362a4",
-        "5de8a74383e3831568e127707ae97bb2258895b370c735524972f7eab99bcb9d",
+        "981cda6aeb7c3e4f807dc116ad90da837bccffeaaf2b3f4aeed6f5f2f3dc7c98",
+        "ff13b06de994cda233c9e6929a006f6a36e290d19860ae732c4729cb94a57edc",
     ),
     (
         Cell(10, 14, 0.6, "adversarial", 2, instances=2, seed=1),
-        "0b104dbe57b28b590370187729643eec1e4d5d55531780eab9810db7e393c781",
-        "95bd5991c7ce9b3b03be132fefa71b95e26e6f8a6c155ce7132cfb350ba08a26",
+        "f2196dce6aeb9a370127e345fdb5372d11ff06e598e5ecaeb1a4b6df9492e376",
+        "7dd406d328daca69d407dcea1ebf35a8133028cfdd52f914393e566747e16c4a",
     ),
     (
         Cell(20, 21, 0.35, "gaussian", 2, instances=2),
@@ -808,8 +812,8 @@ def test_crash_inside_a_journal_write_discards_only_the_torn_row(
 
 # Verified on CPython 3.11.18, 3.12.3 and 3.13.18 with the locked SciPy builds.
 _SMOKE_ANSWERS = {
-    "C0000-0000": ("reduction", ["F02", "F03", "F04"]),
-    "C0000-0001": ("reduction", ["F01", "F03", "F07"]),
+    "C0000-0000": ("ilp", ["F02", "F03", "F04"]),
+    "C0000-0001": ("ilp", ["F01", "F03", "F07"]),
     "C0001-0000": ("ilp", ["F01", "F04"]),
     "C0001-0001": ("ilp", ["F03", "F06"]),
     "C0002-0000": ("ilp", ["F07"]),
