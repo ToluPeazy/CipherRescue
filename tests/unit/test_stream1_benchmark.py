@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import math
 import os
 import platform
 import re
@@ -431,6 +432,14 @@ def _rewrite_first_row(out: Path, edit: Callable[[dict[str, Any]], object]) -> b
             id="certified-non-cover",
         ),
         pytest.param(lambda row: row.update(certified=False), "review", id="unflagged"),
+        pytest.param(
+            lambda row: row.update(planted_cost=None), "type", id="null-plant"
+        ),
+        pytest.param(
+            lambda row: row.update(lp_lower_bound=None),
+            "certification",
+            id="certified-null-bound",
+        ),
     ],
 )
 def test_resume_rejects_a_checksummed_row_its_instance_contradicts(
@@ -472,6 +481,49 @@ def test_resume_keeps_consistent_rows_without_rederiving_thresholds(
     benchmark.run(tmp_path, smoke=True, resume=True)
     assert (tmp_path / "results.jsonl").read_bytes() == data
     assert len(solves) == 6
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("lp_lower_bound", math.nan),
+        ("lp_lower_bound", -math.inf),
+        ("objective_value", math.inf),
+    ],
+)
+def test_non_finite_solver_value_is_recorded_for_review(
+    tmp_path: Path,
+    solves: list[SCPRInstance],
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+    value: float,
+) -> None:
+    solve = SCPRSolver.solve
+
+    def damaged(self: SCPRSolver, instance: SCPRInstance) -> SCPRSolution:
+        solution = solve(self, instance)
+        setattr(solution, field, value)
+        return solution
+
+    monkeypatch.setattr(SCPRSolver, "solve", damaged)
+    benchmark.run(tmp_path, smoke=True)
+    rows = _rows(tmp_path)
+    assert len(rows) == 6
+    for row in rows:
+        assert row["certified"] is False
+        assert row["c2_review"] is True
+        assert row["delta"] is None
+        assert (row["lp_lower_bound"] is None) is (field == "lp_lower_bound")
+        assert (row["objective"] is None) is (field == "objective_value")
+    completed = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    benchmark.run(tmp_path, smoke=True, resume=True)
+    assert len(solves) == 6
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == completed
+    with (tmp_path / "summary.csv").open(encoding="utf-8", newline="") as stream:
+        for group in csv.DictReader(stream):
+            assert int(group["certified_count"]) == 0
+            assert int(group["c2_review_count"]) == 2
+            assert int(group["c1_count"]) == int(group["c3_count"]) == 2
 
 
 def test_overwrite_is_explicit_and_only_replaces_managed_files(

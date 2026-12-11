@@ -34,6 +34,7 @@ _EXACT_PHASES = ("reduction", "ilp")
 _COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _COUNTS = ("c1", "c2_review", "c3", "certified")
 _NUMBERS = ("delta", "objective", "lp_lower_bound", "planted_cost", "wall_seconds")
+_NULLABLE = ("delta", "objective", "lp_lower_bound")
 _ROW_KEYS = {
     "cell_id",
     "instance_id",
@@ -174,7 +175,8 @@ def _check_saved(row: dict[str, object], sample: Sample) -> None:
         all(isinstance(row[key], bool) for key in _COUNTS)
         and all(type(row[key]) is int for key in ("index", "derived_seed"))
         and all(
-            isinstance(row[key], int | float) and not isinstance(row[key], bool)
+            (isinstance(row[key], int | float) and not isinstance(row[key], bool))
+            or (key in _NULLABLE and row[key] is None)
             for key in _NUMBERS
         )
         and isinstance(planted, int | float)  # narrows it for the comparison below
@@ -210,6 +212,8 @@ def _check_saved(row: dict[str, object], sample: Sample) -> None:
         raise ValueError("Invalid certification of a non-exact solver phase")
     if row["certified"] and not (c1 and classification != _ERROR):
         raise ValueError("Invalid certification of a non-covering or wrong answer")
+    if row["certified"] and any(row[key] is None for key in _NULLABLE):
+        raise ValueError("Invalid certification without a finite cost and bound")
     if not row["certified"] and not row["c2_review"]:
         raise ValueError("Uncertified result row is not flagged for review")
 
@@ -237,6 +241,11 @@ def _result(
         **evaluate(solution, sample.ground_truth),
         "wall_seconds": elapsed,
     }
+    # JSON has no non-finite numbers. Evaluate never certifies such a row.
+    for key in _NULLABLE:
+        value = row[key]
+        if isinstance(value, float) and not math.isfinite(value):
+            row[key] = None
     append_result(journal, row)
     return row
 
