@@ -601,7 +601,7 @@ Standard LP strong duality (Farkas lemma). Primal feasibility and dual feasibili
   \caption{\textbf{Left:} LP relaxation feasible region for a 2-variable illustration.
     The LP optimum (teal star) lies at a fractional vertex; the ILP optimum (amber
     diamond) is the nearest integer-feasible point. The duality gap
-    $\delta = z_{\mathrm{LP}} - z_{\mathrm{ILP}}$ is annotated.
+    $\delta = z_{\mathrm{ILP}} - z_{\mathrm{LP}} \geq 0$ is annotated.
     \textbf{Right:} Indicative $\delta$ values across five FDE instance categories,
     ranging from $\delta = 0$ (single failure mode; LP solution already integral) to
     $\delta = 0.72$ (adversarial cost structure). The teal bar ($\delta = 0$) indicates
@@ -1473,7 +1473,7 @@ Synthetic FDE device profiles are generated using the SCPR data generation frame
 Each profile specifies a device state---a combination of observable signals drawn from the
 failure mode taxonomy (Table~\ref{tab:failuremodes})---together with the pre-specified
 ground-truth failure mode(s) responsible for those signals. The engine is then run on each
-profile and its solution verified against the known optimum.
+profile and its solution verified against the planted ground truth, which is feasible by construction and, outside the adversarial family, not necessarily the unique optimum.
 
 Three correctness properties are checked per instance:
 
@@ -1481,17 +1481,17 @@ Three correctness properties are checked per instance:
   \item \textbf{Coverage completeness.} Every signal $\sigma_j \in \Sigma_{\mathrm{obs}}$
     is entailed by at least one reason in the returned solution $R^*$.
   \item \textbf{Optimality certificate.} The LP duality gap
-    $\delta = z_{\mathrm{LP}} - z_{\mathrm{ILP}}$ is recorded. When $\delta = 0$ the ILP
-    solution is certified optimal by strong duality (Theorem~\ref{thm:lpduality}). When
-    $\delta > 0$ the instance is flagged for deeper analysis.
+    $\delta = z_{\mathrm{ILP}} - z_{\mathrm{LP}} \geq 0$ is recorded. When $\delta = 0$ the ILP
+    solution is certified optimal, because $z_{\mathrm{LP}}$ is a lower bound on the cost of every feasible integer solution (Theorem~\ref{thm:lpduality}). When
+    $\delta > 0$ the instance is flagged for deeper analysis; an exact ILP solution may still be optimal, because $\delta$ measures the relaxation rather than the returned cover.
   \item \textbf{Ground-truth agreement.} The returned reason set $R^*$ contains the
     pre-specified ground-truth failure mode(s) and does not include spurious reasons not
-    warranted by the signal set.
+    warranted by the signal set. A planted diagnosis need not be the unique minimum-cost cover, so each disagreement is classified as an equal-or-cheaper alternative explanation or as a solver error.
 \end{enumerate}
 
 \subsection{Instance Generation Specification}
 
-The synthetic corpus is generated across the parameter ranges shown in
+Entailment density is defined on covering pairs $(A_i, R_i)$, where selecting every reason in $R_i$ covers the signals $A_i$: with $I = |\bigcup_i (A_i \times R_i)|$, the density is $D = (I - |\calU|)/(|\calU|\,(|\calF| - 1))$, the fraction of possible signal--reason incidences beyond one per signal. The synthetic corpus is generated across the parameter ranges shown in
 Table~\ref{tab:instancespec} to ensure coverage of both simple and structurally complex
 instances.
 
@@ -1507,7 +1507,7 @@ $|\calU|$ (signal count)  & $5$--$50$                         & Single-failure t
 $|\calF|$ (reason count)  & $7$--$35$                         & Base $F_{01}$--$F_{07}$ plus composite/concurrent failures \\
 Entailment density        & $0.1$--$0.6$                      & Near-unique diagnosis to high-ambiguity instances \\
 Cost distribution         & Uniform, Gaussian, adversarial    & Tests solver robustness across cost landscapes \\
-Ground-truth modes        & 1, 2, or 3 concurrent             & Validates multi-failure concurrent diagnosis \\
+Ground-truth modes        & 1, 2, or 3 concurrent base modes ($F_{01}$--$F_{07}$) & Validates multi-failure concurrent diagnosis \\
 Instances per cell        & $\geq 20$                         & Statistical stability for aggregate correctness metrics \\
 \bottomrule
 \end{tabular}
