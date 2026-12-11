@@ -23,6 +23,7 @@ import scipy
 
 from .. import __version__
 from ..scpr.engine import SCPRSolver
+from ..scpr.lp_solver import MIP_OPTIONS
 from ..scpr.types import Reason, SCPRSolution
 from ._run_files import append_result, prepare, read_result, staged
 from .grid import DEFAULT_GRID, SMOKE_GRID
@@ -151,6 +152,7 @@ def _manifest(
         "python_version": sys.version.split()[0],
         "scipy_version": scipy.__version__,
         "highs_version": _highs_version(),
+        "solver_options": dict(MIP_OPTIONS),
         "platform": sys.platform,
         "grid_hash": hashlib.sha256(cells.encode()).hexdigest(),
         "smoke": smoke,

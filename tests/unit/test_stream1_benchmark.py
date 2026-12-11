@@ -21,6 +21,7 @@ import pytest
 import scipy
 
 from cipherrescue import __version__
+from cipherrescue.scpr import lp_solver
 from cipherrescue.scpr.engine import SCPRSolver
 from cipherrescue.scpr.types import (
     CoveringPair,
@@ -187,6 +188,21 @@ def test_cli_manifest_archives_and_certified_denominator(
     benchmark.main(["--out", str(out), "--smoke"])
     assert "Wrote 6 instances across 3 cells." in capsys.readouterr().out
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert set(manifest) == {
+        "schema_version",
+        "generator_version",
+        "package_version",
+        "git_commit",
+        "python_version",
+        "scipy_version",
+        "highs_version",
+        "solver_options",
+        "platform",
+        "grid_hash",
+        "smoke",
+        "cells",
+        "instances",
+    }
     assert manifest["schema_version"] == 1
     assert manifest["generator_version"] == GENERATOR_VERSION
     assert manifest["package_version"] == __version__
@@ -195,6 +211,7 @@ def test_cli_manifest_archives_and_certified_denominator(
     assert manifest["highs_version"] is None or re.fullmatch(
         r"\d+\.\d+\.\d+", manifest["highs_version"]
     )
+    assert manifest["solver_options"] == {"mip_rel_gap": 0.0}
     assert manifest["platform"]
     assert manifest["git_commit"] is None or re.fullmatch(
         r"[0-9a-f]{40}(?:[0-9a-f]{24})?", manifest["git_commit"]
@@ -316,6 +333,16 @@ def test_restart_refuses_a_link_named_like_a_staged_file(
             benchmark.run(out, smoke=True, resume=resume, overwrite=not resume)
     assert link.is_symlink()
     assert outside.read_bytes() == b"unchanged"
+    assert len(solves) == 6
+
+
+def test_resume_refuses_a_run_made_with_other_solver_options(
+    tmp_path: Path, solves: list[SCPRInstance], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    benchmark.run(tmp_path, smoke=True)
+    monkeypatch.setitem(lp_solver.MIP_OPTIONS, "mip_rel_gap", 1e-4)
+    with pytest.raises(ValueError, match="identical run manifest"):
+        benchmark.run(tmp_path, smoke=True, resume=True)
     assert len(solves) == 6
 
 
