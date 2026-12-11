@@ -7,7 +7,7 @@ import itertools
 import random
 import statistics
 from dataclasses import asdict, replace
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal, DefaultContext, Inexact
 
 import pytest
 
@@ -20,6 +20,7 @@ from cipherrescue.stream1.parametric import (
     derive_seed,
     generate_cell,
 )
+from cipherrescue.stream1.serialization import dumps_json
 
 
 def _cover(instance: SCPRInstance, selected: frozenset[Reason]) -> set[Signal]:
@@ -174,6 +175,24 @@ def test_seed_is_local_and_independent_of_replication_count() -> None:
     other = next(iter(generate_cell(replace(cell, seed=2**64 - 1))))
     assert other.derived_seed != first.derived_seed and other.instance != first.instance
     assert random.getstate() == state
+
+
+@pytest.mark.parametrize("change", ["rounding", "inexact_trap"])
+def test_gaussian_costs_ignore_the_process_decimal_defaults(
+    change: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # decimal.Context() copies every field it is not given from DefaultContext.
+    if change == "rounding":
+        monkeypatch.setattr(DefaultContext, "rounding", ROUND_FLOOR)
+    else:
+        monkeypatch.setitem(DefaultContext.traps, Inexact, True)
+    archive = hashlib.sha256()
+    for cell in SMOKE_GRID:
+        for sample in generate_cell(cell):
+            archive.update((dumps_json(sample) + "\n").encode("utf-8"))
+    assert archive.hexdigest() == (
+        "b2f51b83ad4c766d6fdaf60f440cda29425a58183ac5eadaeef20fefd9e2023d"
+    )
 
 
 @pytest.mark.parametrize(

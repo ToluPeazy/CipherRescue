@@ -11,7 +11,15 @@ import random
 from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
-from decimal import Context, Decimal, localcontext
+from decimal import (
+    ROUND_HALF_EVEN,
+    Context,
+    Decimal,
+    DivisionByZero,
+    InvalidOperation,
+    Overflow,
+    localcontext,
+)
 from itertools import combinations, product
 from typing import TypeVar
 
@@ -136,8 +144,20 @@ def _shuffle(items: list[_T], rng: random.Random) -> None:
 
 def _gaussian(rng: random.Random) -> float:
     """Marsaglia polar N(1.25, 0.3²), rounded and floored at one millionth."""
-    # Explicit decimal context avoids caller rounding and platform libm variation.
-    with localcontext(Context(prec=36)):
+    # Decimal ln/sqrt avoid platform libm variation. Context() copies omitted
+    # fields from the mutable process-wide DefaultContext, so set every field:
+    # Python's documented defaults, except the precision.
+    context = Context(
+        prec=36,
+        rounding=ROUND_HALF_EVEN,
+        Emin=-999_999,
+        Emax=999_999,
+        capitals=1,
+        clamp=0,
+        flags=[],
+        traps=[InvalidOperation, DivisionByZero, Overflow],
+    )
+    with localcontext(context):
         while True:
             x = Decimal.from_float(2 * rng.random() - 1)
             y = Decimal.from_float(2 * rng.random() - 1)
