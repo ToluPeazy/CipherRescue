@@ -352,9 +352,9 @@ def test_run_folder_ignores_itself_and_restarts_restore_the_rule(
         "summary.csv-my_backup_copy",
         "summary.csv-abc_123",
         "corpus.txt-ABCDEFGH",
-        "corpus.txt-ñandú123",
-        "results.jsonl-数据数据数据数据",
-        "manifest.json-١٢٣٤٥٦٧٨",
+        "corpus.txt-\u00f1and\u00fa123",
+        "results.jsonl-\u6570\u636e\u6570\u636e\u6570\u636e\u6570\u636e",
+        "manifest.json-\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668",
     ],
     ids=["long", "short", "upper-case", "accented", "cjk", "arabic-digits"],
 )
