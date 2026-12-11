@@ -581,6 +581,51 @@ def test_cli_rejects_traversal_and_conflicting_flags(tmp_path: Path) -> None:
     assert not list(tmp_path.iterdir())
 
 
+@pytest.fixture
+def recorded(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
+    """Record the CLI's run requests without solving anything."""
+    calls: list[dict[str, object]] = []
+
+    def record(out: Path, **options: object) -> None:
+        calls.append({"out": out, **options})
+
+    monkeypatch.setattr(benchmark, "run", record)
+    return calls
+
+
+@pytest.mark.parametrize("flags", [[], ["--smoke", "--full"]])
+def test_cli_requires_exactly_one_of_smoke_or_full(
+    tmp_path: Path,
+    recorded: list[dict[str, object]],
+    capsys: pytest.CaptureFixture[str],
+    flags: list[str],
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        benchmark.main(["--out", str(tmp_path / "run"), *flags])
+    assert exc.value.code == 2
+    assert "--full" in capsys.readouterr().err
+    assert not recorded
+    assert not (tmp_path / "run").exists()
+
+
+def test_cli_full_flag_selects_the_research_grid(
+    tmp_path: Path,
+    recorded: list[dict[str, object]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    benchmark.main(["--out", str(tmp_path), "--full"])
+    benchmark.main(["--out", str(tmp_path), "--smoke", "--resume"])
+    assert [(call["smoke"], call["resume"]) for call in recorded] == [
+        (False, False),
+        (True, True),
+    ]
+    with pytest.raises(SystemExit):
+        benchmark.main(["--help"])
+    help_text = capsys.readouterr().out
+    assert "--full" in help_text
+    assert "13500 instances" in help_text
+
+
 @pytest.mark.parametrize(
     "name",
     [

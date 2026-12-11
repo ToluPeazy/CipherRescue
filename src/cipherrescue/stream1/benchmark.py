@@ -1,7 +1,7 @@
 """Verify Stream 1 SCPR solutions and record a resumable local run.
 
 Use python -m cipherrescue.stream1.benchmark --smoke --out stream1-output.
-Omitting --smoke requests the entire research grid. See docs/stream1/DESIGN.md.
+Use --full instead of --smoke for the research grid. See docs/stream1/DESIGN.md.
 """
 
 from __future__ import annotations
@@ -317,7 +317,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--out", required=True, type=Path, help="Local output directory"
     )
-    parser.add_argument("--smoke", action="store_true", help="Run the six-case check")
+    choice = parser.add_mutually_exclusive_group(required=True)
+    choice.add_argument("--smoke", action="store_true", help="Run the six-case check")
+    choice.add_argument(
+        "--full",
+        action="store_true",
+        help=f"Run the research grid ({sum(c.instances for c in DEFAULT_GRID)} "
+        "instances)",
+    )
     parser.add_argument(
         "--git-commit", help="Full source revision for installed wheels"
     )
@@ -326,7 +333,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     group.add_argument("--overwrite", action="store_true", help="Replace managed files")
     args = parser.parse_args(argv)
     try:
-        run(**vars(args))
+        run(
+            args.out,
+            smoke=args.smoke,
+            resume=args.resume,
+            overwrite=args.overwrite,
+            git_commit=args.git_commit,
+        )
     except ValueError as exc:
         parser.error(str(exc))
     except OSError as exc:
