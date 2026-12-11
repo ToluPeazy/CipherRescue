@@ -5,7 +5,9 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import math
 import random
+import shutil
 from collections.abc import Callable
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -22,7 +24,7 @@ from cipherrescue.scpr.types import (
     Signal,
 )
 from cipherrescue.stream1 import _run_files, benchmark
-from cipherrescue.stream1.grid import SMOKE_GRID
+from cipherrescue.stream1.grid import DEFAULT_GRID, SMOKE_GRID
 from cipherrescue.stream1.parametric import Cell, Sample, density, generate_cell
 from cipherrescue.stream1.serialization import (
     canonical_json,
@@ -246,6 +248,40 @@ def test_fallback_phase_with_zero_gap_is_never_certified(
     exact = benchmark.evaluate(replace(answer, solver_phase="ilp"), truth)
     assert exact["certified"] is True
     assert exact["c2_review"] is False
+
+
+def test_misreported_objective_is_never_certified_even_for_the_plant() -> None:
+    pairs, costs, planted, _, _ = _KNOWN["cheaper distractor set"]
+    instance = _instance(pairs, costs)
+    truth = _named(instance, planted)
+    # The plant costs 2.0, but the answer claims 1.0 with a matching bound.
+    answer = SCPRSolution(instance, truth, 1.0, 1.0, {}, frozenset(), "ilp")
+    checks = benchmark.evaluate(answer, truth)
+    assert (checks["c1"], checks["c3"], checks["delta"]) == (True, True, 0.0)
+    assert checks["certified"] is False
+    assert checks["c2_review"] is True
+
+
+@pytest.mark.parametrize(
+    ("objective", "bound", "certified", "review"),
+    [
+        (2.0, 2.0 - 1e-7, True, True),
+        (2.0, 2.0 + 1e-7, False, True),
+        (2.0 + 1e-7, 2.0, False, True),
+        (2.0, 2.0 - 5e-10, True, False),
+    ],
+)
+def test_gap_and_cost_tolerance_is_one_billionth(
+    objective: float, bound: float, certified: bool, review: bool
+) -> None:
+    pairs, costs, planted, _, _ = _KNOWN["cheaper distractor set"]
+    instance = _instance(pairs, costs)
+    truth = _named(instance, planted)
+    answer = SCPRSolution(instance, truth, objective, bound, {}, frozenset(), "ilp")
+    checks = benchmark.evaluate(answer, truth)
+    assert checks["c1"] is True
+    assert checks["certified"] is certified
+    assert checks["c2_review"] is review
 
 
 # ── Determinism and fixed fingerprints ──────────────────────────────────────
@@ -512,6 +548,19 @@ def _move_first(prefix: str, after: str) -> Callable[[str], str]:
     return build
 
 
+def _move_all(prefix: str, after: str) -> Callable[[str], str]:
+    """Move every row with the prefix, in order, after the rows with another."""
+
+    def build(text: str) -> str:
+        rows = text.split("\n")
+        moved = [row for row in rows if row.startswith(prefix)]
+        rows = [row for row in rows if not row.startswith(prefix)]
+        last = max(i for i, other in enumerate(rows) if other.startswith(after))
+        return "\n".join(rows[: last + 1] + moved + rows[last + 1 :])
+
+    return build
+
+
 _HOSTILE_TEXT: dict[str, Callable[[str], str]] = {
     "missing END": lambda text: text.removesuffix("END\n"),
     "blank line after END": lambda text: text + "\n",
@@ -551,6 +600,8 @@ _HOSTILE_TEXT: dict[str, Callable[[str], str]] = {
     "pair with empty signals": _swap_first("P ", "P  | F01"),
     "pair with unknown signal": _swap_first("P ", "P S99 | F01"),
     "signal after reasons": _move_first("S ", "R "),
+    "signal block after reasons": _move_all("S ", "R "),
+    "reason block after pairs": _move_all("R ", "P "),
     "reason after pairs": _move_first("R ", "P "),
     "unknown row tag": _swap_first("P ", "Q S01 | F01"),
     "blank inner row": lambda text: text.replace("\nS ", "\n\nS ", 1),
@@ -599,6 +650,36 @@ def test_loaders_accept_exactly_the_documented_record_limit(
     assert load(encode(widest)) == widest
     with pytest.raises(ValueError, match="too large"):
         load(encode(_describe(victim, "y" * (size + 1))))
+
+
+def _covers(instance: SCPRInstance, selected: frozenset[Reason]) -> bool:
+    return instance.universe == {
+        signal
+        for pair in instance.covering_pairs
+        if pair.reason_set <= selected
+        for signal in pair.covering_set
+    }
+
+
+@pytest.mark.parametrize("form", ["json", "text"])
+def test_loaders_reject_a_plant_that_no_longer_covers_the_signals(
+    victim: Sample, form: str
+) -> None:
+    encode = dumps_json if form == "json" else dumps_text
+    load = loads_json if form == "json" else loads_text
+    instance, truth = victim.instance, victim.ground_truth
+    keep = min(truth, key=lambda r: r.name)
+    swap = next(
+        r
+        for r in sorted(instance.reasons - truth, key=lambda r: r.name)
+        if not _covers(instance, frozenset({keep, r}))
+    )
+    # Same pairs, sizes, IDs, seed and density. Only the plant is wrong.
+    wrong = replace(victim, ground_truth=frozenset({keep, swap}))
+    assert len(wrong.ground_truth) == victim.cell.modes
+    assert load(encode(victim)) == victim
+    with pytest.raises(ValueError):
+        load(encode(wrong))
 
 
 # ── Interrupted and resumed smoke runs ──────────────────────────────────────
@@ -717,3 +798,130 @@ def test_crash_inside_a_journal_write_discards_only_the_torn_row(
     assert journal.count(b"\n") == 3 and not journal.endswith(b"\n")
     benchmark.run(out, smoke=True, resume=True)
     _check_resumed(out, uninterrupted)
+
+
+# ── Real smoke content, provenance and output path guards ───────────────────
+
+# Verified on CPython 3.11.18, 3.12.3 and 3.13.18 with the locked SciPy builds.
+_SMOKE_ANSWERS = {
+    "C0000-0000": ("ilp", ["F02", "F03", "F04"]),
+    "C0000-0001": ("reduction", ["F01", "F03", "F07"]),
+    "C0001-0000": ("ilp", ["F02", "F05"]),
+    "C0001-0001": ("ilp", ["F04", "F11"]),
+    "C0002-0000": ("ilp", ["F02"]),
+    "C0002-0001": ("ilp", ["F02"]),
+}
+_SMOKE_GRID_HASH = "b7adb524351cfd09910fef526b9984ba64400604cab249cd757eb14503b39b73"
+_DEFAULT_GRID_HASH = "3b876b6a399628891fa1e0bb766f1e2943573e482e9f22e4c77d93598ccbbb8c"
+
+
+def _number(row: dict[str, object], key: str) -> float:
+    value = row[key]
+    assert isinstance(value, float)
+    return value
+
+
+def test_real_smoke_run_certifies_every_planted_diagnosis(uninterrupted: Path) -> None:
+    rows = _rows(uninterrupted)
+    answers = {row["instance_id"]: (row["phase"], row["selected"]) for row in rows}
+    assert answers == _SMOKE_ANSWERS
+    for row, sample in zip(rows, _SMOKE, strict=True):
+        assert row["selected"] == sorted(r.name for r in sample.ground_truth)
+        costs = {r.name: cost for r, cost in sample.instance.costs.items()}
+        selected = row["selected"]
+        assert isinstance(selected, list)
+        cost = math.fsum(costs[name] for name in selected)
+        assert abs(_number(row, "objective") - cost) <= 1e-9
+        assert abs(_number(row, "planted_cost") - cost) <= 1e-9
+        assert abs(_number(row, "delta")) <= 1e-9
+        assert _number(row, "lp_lower_bound") > 0
+        assert row["c1"] is True
+        assert row["certified"] is True
+        assert row["c3"] is True
+        assert row["c3_classification"] is None
+        assert row["c2_review"] is False
+
+
+def test_manifest_pins_both_grid_hashes_and_the_smoke_flag(uninterrupted: Path) -> None:
+    manifest = json.loads((uninterrupted / "manifest.json").read_text("utf-8"))
+    assert manifest["grid_hash"] == _SMOKE_GRID_HASH
+    assert (manifest["smoke"], manifest["cells"], manifest["instances"]) == (True, 3, 6)
+    full = benchmark._manifest(DEFAULT_GRID, False, None)
+    assert full["grid_hash"] == _DEFAULT_GRID_HASH
+    assert (full["smoke"], full["cells"], full["instances"]) == (False, 675, 13_500)
+    cells = canonical_json([asdict(cell) for cell in DEFAULT_GRID], precision=6)
+    assert hashlib.sha256(cells.encode("utf-8")).hexdigest() == _DEFAULT_GRID_HASH
+
+
+def test_resume_rejects_a_row_changed_without_its_checksum(
+    tmp_path: Path, uninterrupted: Path
+) -> None:
+    out = tmp_path / "run"
+    shutil.copytree(uninterrupted, out)
+    journal = out / "results.jsonl"
+    lines = journal.read_text(encoding="utf-8").splitlines()
+    row = json.loads(lines[0])
+    # Nothing else reads wall_seconds, so only the stale row_hash can object.
+    row["wall_seconds"] = _number(row, "wall_seconds") + 1.0
+    lines[0] = canonical_json(row)
+    journal.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    before = journal.read_bytes()
+    with pytest.raises(ValueError, match="checksum|damaged"):
+        benchmark.run(out, smoke=True, resume=True)
+    assert journal.read_bytes() == before
+
+
+def test_explicit_commit_must_match_a_readable_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = "a" * 40
+    monkeypatch.setattr(benchmark, "_git_commit", lambda root: head)
+    out = tmp_path / "run"
+    for other in ("b" * 40, "b" * 64, head.upper()):
+        with pytest.raises(ValueError):
+            benchmark.run(out, smoke=True, git_commit=other)
+        assert not out.exists()
+    benchmark.run(out, smoke=True, git_commit=head)
+    manifest = json.loads((out / "manifest.json").read_text("utf-8"))
+    assert manifest["git_commit"] == head
+
+
+def test_git_reference_outside_refs_is_ignored(tmp_path: Path) -> None:
+    git = tmp_path / ".git"
+    (git / "refs" / "heads").mkdir(parents=True)
+    (tmp_path / "planted").write_text("e" * 40 + "\n", encoding="ascii")
+    (git / "refs" / "heads" / "a b").write_text("f" * 40 + "\n", encoding="ascii")
+    for ref in ("refs/heads/../../../planted", "refs/heads/a b"):
+        (git / "HEAD").write_text(f"ref: {ref}\n", encoding="ascii")
+        assert benchmark._git_commit(tmp_path) is None
+
+
+def _symlink(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"symbolic links are unavailable here: {exc}")
+
+
+@pytest.mark.parametrize("where", ["managed file", "output directory", "ancestor"])
+def test_symbolic_links_are_refused_before_any_write(
+    tmp_path: Path, where: str
+) -> None:
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"keep")
+    real = tmp_path / "real"
+    real.mkdir()
+    if where == "managed file":
+        out = real
+        _symlink(real / "results.jsonl", outside)
+    elif where == "output directory":
+        out = tmp_path / "link"
+        _symlink(out, real)
+    else:
+        _symlink(tmp_path / "parent", real)
+        out = tmp_path / "parent" / "run"
+    with pytest.raises(ValueError):
+        benchmark.run(out, smoke=True, overwrite=True)
+    assert outside.read_bytes() == b"keep"
+    expected = ["results.jsonl"] if where == "managed file" else []
+    assert sorted(p.name for p in real.iterdir()) == expected
