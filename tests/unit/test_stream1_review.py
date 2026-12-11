@@ -506,7 +506,7 @@ _HOSTILE_JSON: dict[str, Callable[[str], str]] = {
         '"schema_version":1', '"schema_version":1,"schema_version":1'
     ),
     "duplicate cell key": lambda line: line.replace('"seed":3', '"seed":3,"seed":3'),
-    "byte order mark": lambda line: "﻿" + line,
+    "byte order mark": lambda line: "\ufeff" + line,
     "second record": lambda line: line + "\n" + line,
     "trailing garbage": lambda line: line + "x",
     "top-level array": lambda line: "[" + line + "]",
