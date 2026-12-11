@@ -345,6 +345,36 @@ def test_run_folder_ignores_itself_and_restarts_restore_the_rule(
         assert _rows(tmp_path) == rows
 
 
+# NamedTemporaryFile inserts eight characters from [a-z0-9_] on CPython 3.11-3.13.
+@pytest.mark.parametrize(
+    "name",
+    [
+        "summary.csv-my_backup_copy",
+        "summary.csv-abc_123",
+        "corpus.txt-ABCDEFGH",
+        "corpus.txt-ñandú123",
+        "results.jsonl-数据数据数据数据",
+        "manifest.json-١٢٣٤٥٦٧٨",
+    ],
+    ids=["long", "short", "upper-case", "accented", "cjk", "arabic-digits"],
+)
+@pytest.mark.parametrize("resume", [True, False], ids=["resume", "overwrite"])
+def test_restart_keeps_files_that_no_staged_write_could_name(
+    tmp_path: Path, solves: list[SCPRInstance], name: str, resume: bool
+) -> None:
+    benchmark.run(tmp_path, smoke=True)
+    kept = tmp_path / f".stream1-{name}.partial"
+    try:
+        kept.write_bytes(b"keep")
+    except (OSError, UnicodeError):
+        pytest.skip("The file system cannot store this name")
+    leftover = tmp_path / ".stream1-summary.csv-abcd_123.partial"
+    leftover.write_bytes(b"stale")
+    benchmark.run(tmp_path, smoke=True, resume=resume, overwrite=not resume)
+    assert kept.read_bytes() == b"keep"
+    assert not leftover.exists()
+
+
 def test_restart_refuses_a_link_named_like_a_staged_file(
     tmp_path: Path, solves: list[SCPRInstance]
 ) -> None:

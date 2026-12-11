@@ -25,8 +25,10 @@ _FILES = (
 )
 _MAX_ROW = 16_384
 _DEVICE = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]", re.I)
+# NamedTemporaryFile inserts eight characters from [a-z0-9_] on CPython 3.11-3.13.
 _STAGED = re.compile(
-    r"\.stream1-(?:" + "|".join(map(re.escape, _FILES)) + r")-\w+\.partial"
+    r"\.stream1-(?:" + "|".join(map(re.escape, _FILES)) + r")-[a-z0-9_]{8}\.partial",
+    re.ASCII,
 )
 
 
