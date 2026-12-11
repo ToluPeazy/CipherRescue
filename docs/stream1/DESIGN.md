@@ -281,9 +281,14 @@ is a comparison with its candidate cost, never a proven integrality gap.
 
 **C3 (lines 1487–1489).** Measure exact set equality with the plant. A
 strict superset always costs more because every cost is positive. Classify
-a different valid cover whose cost is at most the planted cost within
-tolerance as an `equal or cheaper alternative explanation`. For any other
-disagreement record `solver or engine error`. In the adversarial family
+a different valid cover as `cheaper_alternative` when its cost is below the
+planted cost by more than 1e-9, and as `equal_cost_alternative` when the two
+are within 1e-9. The comparison uses the cover's cost recomputed from the
+instance, which a valid answer's objective matches within 1e-9, so resume
+can recheck the label exactly. For any other disagreement record
+`solver or engine error`. Each row also records `planted_overlap`, the number
+of planted reasons the returned cover shares with the plant, so a partial
+overlap is visible. In the adversarial family
 the plant is the unique optimum, so any disagreement there from an exact
 phase is an engine error. The planted cover itself
 witnesses that a more expensive answer cannot be optimal. For an uncertified
@@ -411,13 +416,21 @@ this, but it was never seen in grid samples. Such a row has a gap above
 | `corpus.jsonl`, `corpus.txt` | Same generated samples in the two archive formats |
 | `manifest.json` | `schema_version`, `generator_version`, `package_version`, `git_commit`, `python_version`, `scipy_version`, `highs_version`, `solver_options`, `platform`, `grid_hash`, `smoke`, `cells`, `instances` |
 | `.gitignore` | The single line `*`, so a run folder inside a checkout stays untracked |
-| `results.jsonl` | `cell_id`, `instance_id`, `index`, `derived_seed`, `wall_seconds`, `phase`, `selected`, `objective`, `lp_lower_bound`, `planted_cost`, `c1`, `delta`, `c2_review`, `certified`, `c3`, `c3_classification`, `row_hash` |
-| `summary.csv` | `cell_id`, cell fields, `count`, `c1_count`, `c2_review_count`, `c3_count`, `certified_count`, `certified_rate` |
+| `results.jsonl` | `cell_id`, `instance_id`, `index`, `derived_seed`, `wall_seconds`, `phase`, `selected`, `planted_overlap`, `objective`, `lp_lower_bound`, `planted_cost`, `c1`, `delta`, `c2_review`, `certified`, `c3`, `c3_classification`, `row_hash` |
+| `summary.csv` | `cell_id`, cell fields, `count`, `c1_count`, `c2_review_count`, `c3_count`, `certified_count`, `certified_rate`, `phase_reduction_count`, `phase_ilp_count`, `phase_ilp_approx_count`, `phase_greedy_count`, `c3_cheaper_count`, `c3_equal_cost_count`, `c3_error_count` |
 
-`c1`, `c2_review`, `certified` and `c3` are booleans. The C3 classification
-is null on agreement. Selected reasons are sorted IDs. The cell counts sum
-the corresponding flags, and the certified rate divides the certified count
-by the number of recorded instances in that cell.
+The manifest's `schema_version` is 2. It versions the manifest and results
+format and is separate from the corpus record schema, which stays 1. Version
+1 run folders, written before `solver_options`, `planted_overlap` and the
+split C3 labels, cannot be resumed: resume stops and asks for a fresh run
+folder. `c1`, `c2_review`, `certified` and `c3` are booleans. The C3
+classification is null on agreement and otherwise one of
+`cheaper_alternative`, `equal_cost_alternative` or `solver or engine error`.
+`planted_overlap` is an integer. Selected reasons are sorted IDs. The cell
+counts sum the corresponding flags, phases and classifications, and the
+certified rate divides the certified count by the number of recorded
+instances in that cell. The phase counts add up to `count`, and the three
+classification counts add up to `count` minus `c3_count`.
 
 The grid hash is SHA-256 in hexadecimal over the ordered grid tuple
 represented as a compact JSON array of cell objects with sorted keys, six
@@ -440,9 +453,14 @@ and regenerates the deterministic archives and summary. A complete row does
 not require another solve. Each kept row must match the regenerated instance:
 exact keys and JSON types, selected IDs drawn from the instance, C1 and C3
 recomputed with AND semantics, the planted cost, and the implications between
-the flags. A row labelled an equal or cheaper alternative must be a cover
-with a finite cost no higher than the plant's. A row that fails is refused
-with an error rather than repaired.
+the flags. A row labelled an alternative must be a cover with a finite cost
+no higher than the plant's, and its label must match that cost: cheaper
+only below the planted cost by more than 1e-9, equal otherwise. A row
+labelled an engine error is refused when it is a cover no dearer than the
+plant whose stored objective matches its cost within 4e-10, because
+evaluate would have labelled it an alternative. `planted_overlap` must equal
+the recomputed overlap, and `phase` must be one of the engine's four phases.
+A row that fails is refused with an error rather than repaired.
 The solver's own outputs, its phase, LP bound and wall time, cannot be
 recomputed without solving again. A deliberate edit to them that keeps the
 row consistent is accepted, for example relabelling a `greedy` row as
