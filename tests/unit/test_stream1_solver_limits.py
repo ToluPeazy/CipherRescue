@@ -143,14 +143,11 @@ def test_near_tie_optimum_by_enumeration() -> None:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="HiGHS stops at its default relative MIP gap of 1e-4 and reports optimal",
-)
 def test_exact_phase_returns_the_optimum_of_a_near_tie() -> None:
-    """Phase ilp returns F0 and F3 at 20.000499, 0.0015 percent above optimal."""
+    """HiGHS's default 1e-4 relative gap returned F0 and F3 at 20.000499."""
     solution = SCPRSolver().solve(_near_tie())
+    assert solution.solver_phase == "ilp"
+    assert sorted(reason.name for reason in solution.optimal_reasons) == ["F0", "F5"]
     assert solution.objective_value == pytest.approx(20.000196, abs=1e-9)
 
 
