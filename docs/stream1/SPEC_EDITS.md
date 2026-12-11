@@ -1,6 +1,22 @@
-# Proposed specification edits for Stream 1
+# Specification edits for Stream 1
 
-These edits are proposals. The specification source has not been changed.
+Status: E1 to E8 were applied in commit `4e054f9`, one line each, with no
+other change to the file. E9 and E10 are optional and were not applied.
+
+| | SHA-256 | Lines |
+|---|---|---|
+| Before (`7c3a4c1`) | `11372738787795ee31e6e4de360107fba01841552d3a52253bb5d20c366dc4ae` | 1,983 |
+| After (`4e054f9`) | `32b7daf6dc0940e005c4763f757bae90fc1e9712583e53dc89127ea539893371` | 1,983 |
+
+E4 was conditional on `certified` counting an exact answer with a positive
+gap. That rule still holds, so E4 was applied. Each edit replaced one line
+with one line, so the line numbers below hold for both versions. The `.tex`
+has not been compiled here: `pdflatex` was not installed. The new lines
+balance their braces and math delimiters, and the one cross-reference they
+use, `thm:lpduality`, is defined on line 590 and was already cited on the
+same line.
+
+The text below is the proposal as reviewed.
 
 - File: `docs/spec/CipherRescue_Comprehensive_Specification_v10.tex`
 - Version the line numbers refer to: last changed in commit `7c3a4c1`, 1,983 lines,
