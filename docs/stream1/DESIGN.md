@@ -40,7 +40,8 @@ instances**. Smaller sample counts are for development and smoke checks only.
 
 For capacity planning, allow roughly 15–135 seconds for generation and
 encoding alone on one core, assuming 1–10 ms per instance. Allow about
-130–260 MiB for both archives at an assumed 10–20 KiB combined per instance.
+86 MiB for both archives combined. This extrapolates from the encoded
+length of the first replicate in each cell without running the solver.
 The mean cell has 24 signals and 21 reasons, with about 168 additional
 incidences. Pair grouping and description lengths affect actual size.
 These are sizing assumptions, excluding solver time, logs, temporary files
@@ -273,8 +274,8 @@ toward the certified-optimal rate, a solution must come from an exact phase
 (`reduction` or `ilp`), cover the universe, report the correct cost, cost no
 more than the planted explanation and respect a nonnegative LP bound.
 A positive gap gets a review flag even for a certified integer solution.
-A zero LP bound,
-an excessive negative gap or an uncertified phase also merits review.
+A zero LP bound, an excessive negative gap or an uncertified phase also
+merits review.
 Neither `greedy` nor `ilp_approx` earns certification, even at zero gap.
 The rate denominator includes fallback rows.
 
