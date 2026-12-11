@@ -721,17 +721,17 @@ was pushed. This section describes the code as it now is.
 Ready for you to push and open a pull request. The review left no blocking
 defect in the code. Strict xfails pin the two solver limits, and the
 hardening items under "Open decisions" are yours to settle. Merge after
-CI passes on Python 3.11 to 3.13 for the pull request and you have settled
-open decisions 1 and 2. Nothing was checked on Windows.
+CI passes on Python 3.11 to 3.13 for the pull request. Nothing was checked
+on Windows.
 
 | Deliverable | Verdict | Evidence |
 | --- | --- | --- |
 | 1. Parametric generator | Pass | Version 2 plants only base modes. The plant was the unique optimum in 1,260 of 1,260 probe samples and in a separate brute force over 225. Archives are byte-identical across processes, hash seeds and Python 3.11, 3.12 and 3.13. Gaussian draws no longer read the global decimal context (`5375a25`). 48,024 adversarial samples beyond the grid generated without error. |
-| 2. Density and costs | Pass, with a caveat | Density and budget follow their definitions exactly. At `2569025` the adversarial family failed: a full-cover lure beat the plant in 210 of 225 cells. In version 2 greedy's ratio to the ILP beats uniform costs in 224 of 225 structures (k = 1: 3.28 against 1.10). The LP gap beats uniform only where a gadget exists, and is lower in the 32 k ≥ 2 cells without one (open decision 1). |
-| 3. C3 agreement | Pass | Known answers for ties, cheaper, costlier and invalid covers, AND pairs included. One label covers ties and cheaper alternatives (open decision 9). |
+| 2. Density and costs | Pass, with a caveat | Density and budget follow their definitions exactly. At `2569025` the adversarial family failed: a full-cover lure beat the plant in 210 of 225 cells. In version 2 greedy's ratio to the ILP beats uniform costs in 224 of 225 structures (k = 1: 3.28 against 1.10). The LP gap beats uniform only where a gadget exists, and is lower in the 32 k ≥ 2 cells without one. You accepted this. |
+| 3. C3 agreement | Pass | Known answers for ties, cheaper, costlier and invalid covers, AND pairs included. One label covers ties and cheaper alternatives (open decision 7). |
 | 4. Grid | Pass | 675 cells and 13,500 instances. Run time and disk are now measured, below. The smoke cells repeat three research cells; DESIGN.md says so. |
 | 5. Archives | Pass | Exact round trip. Loaders accept only the canonical encoding. 20,000 fuzzed inputs per loader per Python raised only `ValueError`. Version 1 archives are rejected. |
-| 6. Harness | Pass | `ilp_approx` and `greedy` are never certified. Resume checks every kept row against its regenerated instance; 1,350 genuine rows per Python passed and 13 of 16 forgeries were refused. The three accepted keep the row consistent, and one relabels the solver phase, which cannot be recomputed without solving. All path attacks were refused. Open: decisions 5 to 8. |
+| 6. Harness | Pass | `ilp_approx` and `greedy` are never certified. Resume checks every kept row against its regenerated instance; 1,350 genuine rows per Python passed and 13 of 16 forgeries were refused. The three accepted keep the row consistent, and one relabels the solver phase, which cannot be recomputed without solving. All path attacks were refused. Open: decisions 3 to 6. |
 | 7. Unit tests | Pass | 777 passed and 3 strict xfails on three Pythons, run separately by three reviewers. Total coverage 93%, new modules 97–100%, `scpr/lp_solver` 91%. No new suppressions. The mutation run used an earlier tree, not the final one. |
 | 8. Specification | Pass | The `.tex` is unchanged (SHA-256 `11372738…c4ae`). DESIGN.md cites spec lines and lists 11 departures. Each OLD line in SPEC_EDITS.md occurs once, at its stated line. |
 | 9. Build notes | Pass | Build-time sections are marked as the `2569025` record and corrected where they would mislead. This section states what the review ran and found. |
@@ -768,13 +768,21 @@ open decisions 1 and 2. Nothing was checked on Windows.
   k = 1 structures and 149 of 150 k = 2–3 structures. The LP gap beat
   uniform in 103 of 118 gadget structures. These are generator diagnostics
   from two solves per cell, not benchmark results.
+- Adversarial acceptance: you asked for a larger gap than uniform costs on
+  the same structures. The LP gap meets that in 123 of 225 structures: 103
+  of 118 gadget structures, 19 of 75 k = 1 structures and 1 of the 32 k ≥ 2
+  structures without a gadget. You accepted the construction as documented
+  after review. Analyses report the gadget-only gap (DESIGN.md, Costs and
+  ambiguity).
 - Gadget versus traps: when the cheap reasons cannot give every block a
   trap, traps take priority. This leaves 118 of 225 adversarial cells with a
   gadget. No k = 1 cell has one.
 - The LP gap that conjunctions add in dense adversarial cells is accepted
   and documented (DESIGN.md, Costs and ambiguity).
 - The solver's relative MIP gap is 0. This is the only solver change. You
-  approved an absolute gap of 0 as well; it was not set (open decision 2).
+  had approved an absolute gap of 0 as well. It was not set, because SciPy
+  forwards it only with a warning and stress tests left the same residual of
+  at most 1e-6 either way. You accepted this after review.
 - Hardening: `--full` required, a managed `.gitignore`, overwrite limited to
   Stream 1 folders, canonical-only loaders.
 - Version 1 archives are rejected, not converted.
@@ -871,16 +879,14 @@ smoke run.
 
 | # | Decision | Options and trade-offs |
 | --- | --- | --- |
-| 1 | Ratify the adversarial acceptance. You asked for a larger gap than uniform costs on the same structures. Greedy's ratio meets that in 224 of 225 structures. The LP gap meets it in 123 of 225: 103 of 118 gadget structures, 19 of 75 k = 1 structures and 1 of the 32 k ≥ 2 structures without a gadget. The review narrowed the test to gadget cells; you did not. | Accept as documented, and report the gadget-only gap in analyses (DESIGN.md, Costs and ambiguity). Or ask for a construction that raises the LP gap in every cell; for k = 1 a gadget would cap greedy's ratio at 1.2. |
-| 2 | You approved a relative and absolute MIP gap of 0. Only the relative gap is set. | Acknowledge the deviation: SciPy forwards the absolute gap only with a warning, and with or without it 7 of 3,000 stress instances ended at most 1e-6 above the optimum. Or close the residual with a further solver change. |
-| 3 | Apply SPEC_EDITS.md | E1–E3 and E5–E8 are needed. E4 applies while `certified` counts exact answers with a positive gap, as implemented. E9 and E10 are optional. Apply them in a separate specification commit. Until then DESIGN.md lists every departure. |
-| 4 | The two original solver limits: the forced-reason failure and the greedy fallback's AND handling | Defer and keep the strict xfails: no generated instance reaches either, and the harness never certifies such a row. Or fix them in a separate engine change before S-03. |
-| 5 | `--smoke --overwrite` replaces a full-run folder | Refuse unless the grid hash and `smoke` flag match. Or accept: a full run takes about four minutes to repeat, and the S-03 commands use a fresh folder. |
-| 6 | Manifest `schema_version` stays 1 although `solver_options` was added | Bump to 2 before any S-03 result is published: a code change and a re-gate. Or keep 1: old run folders fail resume and must be removed by hand, as now. |
-| 7 | Resume follows a symlink swapped in after the path check (no `O_NOFOLLOW`) | Accept under the single-writer model. Or add `O_NOFOLLOW` on POSIX; Windows has no equivalent. |
-| 8 | File modes: `results.jsonl` follows the umask (usually 0644); the other managed files are 0600 | Make them consistent. 0600 suits a private machine, the umask a shared results folder. |
-| 9 | C3 has one label for ties, cheaper alternatives and partial overlaps, and the summary has no δ, phase or class breakdown | Split the label and add a breakdown in `benchmark.py`. Or derive both from `results.jsonl` during analysis. |
-| 10 | Provenance: `git_commit` is null in a linked worktree or wheel install, a dirty tree is not recorded, NumPy's version is not in the manifest | Warn on stderr and record both. Or keep the documented rule: run S-03 from a clean, normal checkout. |
-| 11 | Version 1 archives are rejected | Keep: no version 1 result is meant for publication. Or add read support. |
-| 12 | No per-instance ILP time limit and no progress output | Keep: the slowest sampled instance took 557 ms. Or add both; a time limit changes what an exact phase means. |
-| 13 | Low priority | Make `MIP_OPTIONS` read-only. Widen the exception handling in `_highs_version`. Reword the "traversal" message for POSIX names such as `a:b`. Check `solution.instance` in `evaluate`. Add a coverage threshold and mypy on tests to CI. Trim the builder's workflow narrative in this file. |
+| 1 | Apply SPEC_EDITS.md | E1–E3 and E5–E8 are needed. E4 applies while `certified` counts exact answers with a positive gap, as implemented. E9 and E10 are optional. Apply them in a separate specification commit. Until then DESIGN.md lists every departure. |
+| 2 | The two original solver limits: the forced-reason failure and the greedy fallback's AND handling | Defer and keep the strict xfails: no generated instance reaches either, and the harness never certifies such a row. Or fix them in a separate engine change before S-03. |
+| 3 | `--smoke --overwrite` replaces a full-run folder | Refuse unless the grid hash and `smoke` flag match. Or accept: a full run takes about four minutes to repeat, and the S-03 commands use a fresh folder. |
+| 4 | Manifest `schema_version` stays 1 although `solver_options` was added | Bump to 2 before any S-03 result is published: a code change and a re-gate. Or keep 1: old run folders fail resume and must be removed by hand, as now. |
+| 5 | Resume follows a symlink swapped in after the path check (no `O_NOFOLLOW`) | Accept under the single-writer model. Or add `O_NOFOLLOW` on POSIX; Windows has no equivalent. |
+| 6 | File modes: `results.jsonl` follows the umask (usually 0644); the other managed files are 0600 | Make them consistent. 0600 suits a private machine, the umask a shared results folder. |
+| 7 | C3 has one label for ties, cheaper alternatives and partial overlaps, and the summary has no δ, phase or class breakdown | Split the label and add a breakdown in `benchmark.py`. Or derive both from `results.jsonl` during analysis. |
+| 8 | Provenance: `git_commit` is null in a linked worktree or wheel install, a dirty tree is not recorded, NumPy's version is not in the manifest | Warn on stderr and record both. Or keep the documented rule: run S-03 from a clean, normal checkout. |
+| 9 | Version 1 archives are rejected | Keep: no version 1 result is meant for publication. Or add read support. |
+| 10 | No per-instance ILP time limit and no progress output | Keep: the slowest sampled instance took 557 ms. Or add both; a time limit changes what an exact phase means. |
+| 11 | Low priority | Make `MIP_OPTIONS` read-only. Widen the exception handling in `_highs_version`. Reword the "traversal" message for POSIX names such as `a:b`. Check `solution.instance` in `evaluate`. Add a coverage threshold and mypy on tests to CI. Trim the builder's workflow narrative in this file. |
