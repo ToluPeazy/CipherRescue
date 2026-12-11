@@ -221,7 +221,10 @@ def _check_saved(row: dict[str, object], sample: Sample) -> None:
         row["c1"] is not c1
         or row["c3"] is not c3
         or (classification is None) is not c3
-        or (classification == _ALTERNATIVE and not c1)
+        or (
+            classification == _ALTERNATIVE
+            and (not c1 or objective is None or cost > expected + _TOL)
+        )
         or abs(planted - expected) > _TOL
         or (objective is not None and abs(objective - cost) > _SLACK)
     ):

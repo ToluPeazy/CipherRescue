@@ -463,6 +463,12 @@ def _certify_a_costlier_superset(row: dict[str, Any]) -> None:
     row.update(c3=False, c3_classification=_ALTERNATIVE, c2_review=True)
 
 
+def _offer_a_costlier_superset(row: dict[str, Any]) -> None:
+    """Keep that costlier superset as an uncertified alternative explanation."""
+    _certify_a_costlier_superset(row)
+    row["certified"] = False
+
+
 def _rewrite_first_row(out: Path, edit: Callable[[dict[str, Any]], object]) -> bytes:
     """Edit the first journal row and recompute its unkeyed checksum."""
     path = out / "results.jsonl"
@@ -569,7 +575,10 @@ def _rewrite_first_row(out: Path, edit: Callable[[dict[str, Any]], object]) -> b
             id="negative-bound",
         ),
         pytest.param(
-            _certify_a_costlier_superset, "certification", id="costlier-than-plant"
+            _certify_a_costlier_superset, "regenerated", id="costlier-than-plant"
+        ),
+        pytest.param(
+            _offer_a_costlier_superset, "regenerated", id="costlier-alternative"
         ),
         pytest.param(
             lambda row: row.update(lp_lower_bound=row["objective"] - 1.0, delta=1.0),
@@ -590,6 +599,42 @@ def test_resume_rejects_a_checksummed_row_its_instance_contradicts(
         benchmark.run(tmp_path, smoke=True, resume=True)
     assert (tmp_path / "results.jsonl").read_bytes() == before
     assert len(solves) == 6
+
+
+@pytest.mark.parametrize(("finite", "accepted"), [(True, True), (False, False)])
+def test_saved_alternative_needs_a_finite_cost(finite: bool, accepted: bool) -> None:
+    """A cheaper alternative stands only with the finite cost evaluate compared."""
+    sample = next(generate_cell(SMOKE_GRID[0]))
+    spare = min(
+        set(sample.instance.reasons) - sample.ground_truth, key=lambda r: r.name
+    )
+    costlier = replace(sample, ground_truth=sample.ground_truth | {spare})
+    cost = math.fsum(sample.instance.costs[r] for r in sample.ground_truth)
+    row: dict[str, object] = {
+        "cell_id": "C0000",
+        "instance_id": "C0000-0000",
+        "index": 0,
+        "derived_seed": sample.derived_seed,
+        "phase": "ilp",
+        "selected": sorted(r.name for r in sample.ground_truth),
+        "objective": cost if finite else None,
+        "lp_lower_bound": None,
+        "delta": None,
+        "planted_cost": math.fsum(
+            sample.instance.costs[r] for r in costlier.ground_truth
+        ),
+        "wall_seconds": 0.0,
+        "c1": True,
+        "c2_review": True,
+        "certified": False,
+        "c3": False,
+        "c3_classification": _ALTERNATIVE,
+    }
+    if accepted:
+        benchmark._check_saved(row, costlier)
+    else:
+        with pytest.raises(ValueError, match="regenerated"):
+            benchmark._check_saved(row, costlier)
 
 
 @pytest.mark.parametrize(
