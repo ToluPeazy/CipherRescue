@@ -152,3 +152,30 @@ def test_exact_phase_returns_the_optimum_of_a_near_tie() -> None:
     """Phase ilp returns F0 and F3 at 20.000499, 0.0015 percent above optimal."""
     solution = SCPRSolver().solve(_near_tie())
     assert solution.objective_value == pytest.approx(20.000196, abs=1e-9)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="The greedy fallback credits an AND pair once any one of its reasons is in",
+)
+def test_greedy_fallback_returns_a_cover_under_and_semantics() -> None:
+    """The forced-reason limit above sends this instance to the greedy fallback.
+
+    Greedy picks B for T and W, but W needs B AND D, so W stays uncovered.
+    """
+    s, t, w = Signal("S"), Signal("T"), Signal("W")
+    a, b, c, d = Reason("A"), Reason("B"), Reason("C"), Reason("D")
+    instance = SCPRInstance(
+        frozenset({s, t, w}),
+        frozenset({a, b, c, d}),
+        [
+            CoveringPair(frozenset({s}), frozenset({a})),
+            CoveringPair(frozenset({t}), frozenset({a, b})),
+            CoveringPair(frozenset({t}), frozenset({c})),
+            CoveringPair(frozenset({w}), frozenset({b, d})),
+            CoveringPair(frozenset({w}), frozenset({c})),
+        ],
+        {a: 1.0, b: 0.1, c: 5.0, d: 3.0},
+    )
+    assert _covers(instance, SCPRSolver().solve(instance).optimal_reasons)
