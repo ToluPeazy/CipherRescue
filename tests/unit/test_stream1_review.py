@@ -292,33 +292,33 @@ def test_gap_and_cost_tolerance_is_one_billionth(
 _PINNED = [
     (
         Cell(5, 7, 0.1, "uniform", 1, instances=2, seed=0),
-        "622dac5b710b128993fda8478a6b1ca749ca4f2fe560ef09333552a674fc8f9d",
-        "755aac88512f8988434e4d37b0633b3054dc16b2a405ef744dbf4b59610d535f",
+        "a2d5e93cb43c14b44dcfcc6dbcd711f0096dacf909c01ba9e6eadb76b65a65be",
+        "a13832cd8402405e4552ebaaa0db1aba6642915768e116cd23100a9a5acf7438",
     ),
     (
         Cell(5, 7, 0.1, "adversarial", 3, instances=2),
-        "8641b9dacddac1ba25aa552feea6654a83ea9854f9a464922e08e382ff32113f",
-        "6ee055a432e5fd9864b6fd86ad9aef39add15f6e50fd4f979a29708d05f09337",
+        "99c5bbdf309c06f43701a1bccfa0ad51802b6f58d9d20ca773a84cbb095362a4",
+        "5de8a74383e3831568e127707ae97bb2258895b370c735524972f7eab99bcb9d",
     ),
     (
         Cell(10, 14, 0.6, "adversarial", 2, instances=2, seed=1),
-        "12ce8649188382dad815e8607c85da7ce6639ed3e2ef78020fa805da936726d3",
-        "c0454471435d4dcfaa946ad7b6879c2b98babad7f4c2cb28f01e1435c2d7cae6",
+        "0b104dbe57b28b590370187729643eec1e4d5d55531780eab9810db7e393c781",
+        "95bd5991c7ce9b3b03be132fefa71b95e26e6f8a6c155ce7132cfb350ba08a26",
     ),
     (
         Cell(20, 21, 0.35, "gaussian", 2, instances=2),
-        "ade6cf23b0e60f747b5bfa58ba2bf68dcf7dab40b0941f3150760a25b5424d8d",
-        "5cf5c9ac1379368026892da9c5442c6e083eca3c13c42faa45e5ebb2d5c62739",
+        "01e9bc11ce5b9ffca3079444487c68559f196ba8d5923e318219c34cea04cbf6",
+        "f35e69a49d0f33fc6199cc76835770465133bfaf822e3b4134a024107542a5ff",
     ),
     (
         Cell(35, 28, 0.123457, "uniform", 3, instances=2, seed=7),
-        "114635066dabb19d2a1b74b8d58691fbfd82ab4f0fcc05ce98bea85f6be97f7c",
-        "1b685885a12eb3d03e35adb832a979b4fe6cbf03efb3cc3b91d0bffe45293c05",
+        "3d19dbbdd7769399a0fe25308c75cb8de924cd49b63f399629c78597c92151f8",
+        "57714a538aac768c14313544b1855de0be6b2aa251b98b743d69d46dde496d49",
     ),
     (
         Cell(50, 35, 0.6, "gaussian", 3, instances=2, seed=2**64 - 1),
-        "18a755776f389f828f4932c7fa9b561e10d634b436de6f2b6c9f790cbee0d479",
-        "6e55dcfb631aa113f5b60439ff8a57de4245d63e1e4e3bbf546ec4967fd7c425",
+        "26039de96daadd3155bbf03835868870a1dc73e3e611dcf136b033d9df70e4b0",
+        "5a888533671a0e58506e23dc351193a336773a83db39d9e045abffa7ab19a325",
     ),
 ]
 
@@ -808,12 +808,12 @@ def test_crash_inside_a_journal_write_discards_only_the_torn_row(
 
 # Verified on CPython 3.11.18, 3.12.3 and 3.13.18 with the locked SciPy builds.
 _SMOKE_ANSWERS = {
-    "C0000-0000": ("ilp", ["F02", "F03", "F04"]),
+    "C0000-0000": ("reduction", ["F02", "F03", "F04"]),
     "C0000-0001": ("reduction", ["F01", "F03", "F07"]),
-    "C0001-0000": ("ilp", ["F02", "F05"]),
-    "C0001-0001": ("ilp", ["F04", "F11"]),
-    "C0002-0000": ("ilp", ["F02"]),
-    "C0002-0001": ("ilp", ["F02"]),
+    "C0001-0000": ("ilp", ["F01", "F04"]),
+    "C0001-0001": ("ilp", ["F03", "F06"]),
+    "C0002-0000": ("ilp", ["F07"]),
+    "C0002-0001": ("ilp", ["F05"]),
 }
 _SMOKE_GRID_HASH = "b7adb524351cfd09910fef526b9984ba64400604cab249cd757eb14503b39b73"
 _DEFAULT_GRID_HASH = "3b876b6a399628891fa1e0bb766f1e2943573e482e9f22e4c77d93598ccbbb8c"

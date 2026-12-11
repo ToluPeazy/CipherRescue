@@ -12,7 +12,12 @@ from decimal import Decimal
 import pytest
 
 from cipherrescue.stream1.grid import DEFAULT_GRID, SMOKE_GRID
-from cipherrescue.stream1.parametric import Cell, Sample, generate_cell
+from cipherrescue.stream1.parametric import (
+    GENERATOR_VERSION,
+    Cell,
+    Sample,
+    generate_cell,
+)
 from cipherrescue.stream1.serialization import (
     canonical_json,
     dumps_json,
@@ -42,8 +47,8 @@ def test_archive_bytes_are_reproducible() -> None:
     fingerprints = _archive_hashes()
     assert fingerprints == _archive_hashes()
     assert fingerprints == (
-        "b2f51b83ad4c766d6fdaf60f440cda29425a58183ac5eadaeef20fefd9e2023d",
-        "50ab87f2ea100313b5135668a9ecc9542c44bd5693809e607a5797592b884025",
+        "06da6572afe6fce8f5fecf7c979e6e226ac07c0314207c1341637297db27defa",
+        "ac9e0a794ac4134700c9aa24628f09baebe9a4ce76da06e3438fece62b176d61",
     )
 
 
@@ -165,7 +170,7 @@ def test_json_schema_and_numeric_precision(sample: Sample) -> None:
         k: v for k, v in record.items() if k not in ("signals", "reasons", "pairs")
     } == {
         "schema_version": 1,
-        "generator_version": 1,
+        "generator_version": GENERATOR_VERSION,
         "cell": asdict(sample.cell),
         "index": sample.index,
         "derived_seed": sample.derived_seed,
@@ -237,6 +242,24 @@ def test_loaders_validate_individual_rows_and_escaping(sample: Sample) -> None:
         record["reasons"][0][2] = cost
         with pytest.raises(ValueError):
             loads_json(json.dumps(record))
+
+
+def test_records_of_another_generator_version_name_both_versions(
+    sample: Sample,
+) -> None:
+    current = f'"generator_version":{GENERATOR_VERSION},'
+    for version in (GENERATOR_VERSION - 1, GENERATOR_VERSION + 1):
+        older = f'"generator_version":{version},'
+        message = (
+            f"unsupported generator_version {version}; "
+            f"this reader accepts only generator_version {GENERATOR_VERSION}"
+        )
+        line, text = dumps_json(sample), dumps_text(sample)
+        assert line.count(current) == text.count(current) == 1
+        with pytest.raises(ValueError, match=f"^{message}$"):
+            loads_json(line.replace(current, older))
+        with pytest.raises(ValueError, match=f"^{message}$"):
+            loads_text(text.replace(current, older))
 
 
 def test_invalid_text_and_incomplete_records_raise(sample: Sample) -> None:

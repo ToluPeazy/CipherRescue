@@ -161,8 +161,12 @@ def _restore(
         ("schema_version", SCHEMA_VERSION),
         ("generator_version", GENERATOR_VERSION),
     ):
-        if type(meta[key]) is not int or meta[key] != expected:
-            raise ValueError(f"unsupported {key}")
+        found = meta[key]
+        if type(found) is not int or found != expected:
+            shown = f" {found}" if type(found) is int and abs(found) < 10**6 else ""
+            raise ValueError(
+                f"unsupported {key}{shown}; this reader accepts only {key} {expected}"
+            )
     coords = meta["cell"]
     if not isinstance(coords, dict) or coords.keys() != {f.name for f in fields(Cell)}:
         raise ValueError("invalid cell fields")

@@ -84,6 +84,11 @@ def test_one_sample_per_cell_matches_the_declared_parameters() -> None:
             assert term in descriptions[f"F{i:02d}"]
         assert all(descriptions[f"F{i:02d}"] for i in range(8, r + 1))
         assert truth <= instance.reasons and len(truth) == cell.modes
+        assert {r.name for r in truth} <= {f"F{i:02d}" for i in range(1, 8)}
+        for reason in truth:
+            # The plant's own singleton pair is the only one naming the reason.
+            (own,) = (p for p in instance.covering_pairs if reason in p.reason_set)
+            assert own.reason_set == {reason}
         assert _cover(instance, truth) == instance.universe
         for reason in truth:
             assert _cover(instance, truth - {reason}) < instance.universe
@@ -191,7 +196,7 @@ def test_gaussian_costs_ignore_the_process_decimal_defaults(
         for sample in generate_cell(cell):
             archive.update((dumps_json(sample) + "\n").encode("utf-8"))
     assert archive.hexdigest() == (
-        "b2f51b83ad4c766d6fdaf60f440cda29425a58183ac5eadaeef20fefd9e2023d"
+        "06da6572afe6fce8f5fecf7c979e6e226ac07c0314207c1341637297db27defa"
     )
 
 

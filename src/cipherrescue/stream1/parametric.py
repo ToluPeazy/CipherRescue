@@ -1,7 +1,9 @@
 """Deterministic structural SCPR samples for the Stream 1 parameter sweep.
 
-The planted explanation is feasible by construction. A cheaper explanation
-can exist, particularly under the adversarial distribution. See DESIGN.md.
+The planted explanation is feasible by construction and always drawn from the
+seven base failure modes F01-F07; the composite reasons F08-F35 only ever act
+as distractors. A cheaper explanation can exist, particularly under the
+adversarial distribution. See DESIGN.md.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from typing import TypeVar
 
 from ..scpr.types import CoveringPair, Reason, SCPRInstance, Signal
 
-GENERATOR_VERSION = 1
+GENERATOR_VERSION = 2
 _T = TypeVar("_T")
 
 
@@ -203,6 +205,12 @@ def _sample(cell: Cell, index: int) -> Sample:
     A full-cover lure costs k - 0.01 and narrowly beats the plant. If the
     budget cannot cover all signals, a 0.01 lure wins the first greedy step
     but leaves a witness for every planted mode, making the lure redundant.
+
+    The seeded generator is consumed in a fixed order: shuffle the base modes
+    F01-F07 and plant the first k; shuffle the remaining base modes together
+    with F08 onward to order the distractors; shuffle the signals; draw one
+    uniform or Gaussian cost per reason, planted reasons first and then the
+    distractors in their shuffled order; finally spend the incidence budget.
     """
     seed = derive_seed(cell, index)
     rng = random.Random(seed)  # noqa: S311 - reproducible synthetic data
@@ -211,19 +219,21 @@ def _sample(cell: Cell, index: int) -> Sample:
         Signal(f"S{i:02d}", f"Synthetic FDE observation {i}")
         for i in range(1, cell.signal_count + 1)
     ]
-    _shuffle(reasons, rng)
+    base = reasons[:7]
+    _shuffle(base, rng)
+    planted = base[: cell.modes]
+    distractors = base[cell.modes :] + reasons[7:]
+    _shuffle(distractors, rng)
     _shuffle(signals, rng)
-    planted = reasons[: cell.modes]
-    distractors = reasons[cell.modes :]
 
     # Integer half-up rounding of d * n * (r - 1) at the archive precision.
     capacity = cell.signal_count * (cell.reason_count - 1)
     budget = (round(cell.density * 1_000_000) * capacity + 500_000) // 1_000_000
     pairs: list[CoveringPair] = []
     if cell.distribution == "uniform":
-        costs = {r: round(0.5 + 1.5 * rng.random(), 6) for r in reasons}
+        costs = {r: round(0.5 + 1.5 * rng.random(), 6) for r in planted + distractors}
     elif cell.distribution == "gaussian":
-        costs = {r: _gaussian(rng) for r in reasons}
+        costs = {r: _gaussian(rng) for r in planted + distractors}
     else:
         lure = distractors.pop()
         full_cover = budget >= len(signals)
