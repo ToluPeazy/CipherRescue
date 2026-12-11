@@ -304,9 +304,10 @@ def test_restart_after_a_hard_kill_removes_its_staged_files(
         with pytest.raises(KeyboardInterrupt):
             benchmark.run(tmp_path, smoke=True)
     assert len(_rows(tmp_path)) == 2
-    assert len(list(tmp_path.iterdir())) == 5
+    assert len(list(tmp_path.iterdir())) == 6
     benchmark.run(tmp_path, smoke=True, resume=resume, overwrite=not resume)
     assert sorted(path.name for path in tmp_path.iterdir()) == [
+        ".gitignore",
         "corpus.jsonl",
         "corpus.txt",
         "manifest.json",
@@ -314,6 +315,34 @@ def test_restart_after_a_hard_kill_removes_its_staged_files(
         "summary.csv",
     ]
     assert len(_rows(tmp_path)) == 6
+
+
+@pytest.mark.parametrize("damage", ["intact", "missing", "edited"])
+@pytest.mark.parametrize("resume", [True, False], ids=["resume", "overwrite"])
+def test_run_folder_ignores_itself_and_restarts_restore_the_rule(
+    tmp_path: Path, solves: list[SCPRInstance], damage: str, resume: bool
+) -> None:
+    benchmark.run(tmp_path, smoke=True)
+    ignore = tmp_path / ".gitignore"
+    assert ignore.read_bytes() == b"*\n"
+    if damage == "missing":
+        ignore.unlink()
+    elif damage == "edited":
+        ignore.write_bytes(b"!summary.csv\n")
+    rows = _rows(tmp_path)
+    benchmark.run(tmp_path, smoke=True, resume=resume, overwrite=not resume)
+    assert ignore.read_bytes() == b"*\n"
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        ".gitignore",
+        "corpus.jsonl",
+        "corpus.txt",
+        "manifest.json",
+        "results.jsonl",
+        "summary.csv",
+    ]
+    assert len(solves) == (6 if resume else 12)
+    if resume:
+        assert _rows(tmp_path) == rows
 
 
 def test_restart_refuses_a_link_named_like_a_staged_file(

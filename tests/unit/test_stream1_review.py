@@ -712,7 +712,7 @@ def uninterrupted(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def _check_resumed(out: Path, reference: Path) -> None:
-    names = ("manifest.json", "corpus.jsonl", "corpus.txt", "summary.csv")
+    names = ("manifest.json", ".gitignore", "corpus.jsonl", "corpus.txt", "summary.csv")
     for name in names:
         assert (out / name).read_bytes() == (reference / name).read_bytes(), name
     assert sorted(p.name for p in out.iterdir()) == sorted([*names, "results.jsonl"])
@@ -760,8 +760,9 @@ def test_interrupted_smoke_run_resumes_to_the_uninterrupted_result(
         limit[0] = stop
         with pytest.raises(_Interrupted):
             benchmark.run(out, smoke=True, resume=attempt > 0)
-        # Only the manifest and the committed journal prefix survive a crash.
+        # Only the manifest, its ignore rule and the journal prefix survive a crash.
         assert sorted(p.name for p in out.iterdir()) == [
+            ".gitignore",
             "manifest.json",
             "results.jsonl",
         ]

@@ -15,7 +15,14 @@ from typing import IO, BinaryIO
 
 from .serialization import canonical_json
 
-_FILES = ("results.jsonl", "manifest.json", "corpus.jsonl", "corpus.txt", "summary.csv")
+_FILES = (
+    "results.jsonl",
+    "manifest.json",
+    "corpus.jsonl",
+    "corpus.txt",
+    "summary.csv",
+    ".gitignore",
+)
 _MAX_ROW = 16_384
 _DEVICE = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]", re.I)
 _STAGED = re.compile(
@@ -78,6 +85,7 @@ def prepare(
             raise ValueError("Resume requires an identical run manifest")
         for leftover in _stale(out):
             leftover.unlink(missing_ok=True)
+        _ignore_all(out)
         return
     out.mkdir(parents=True, exist_ok=True)
     if overwrite:
@@ -91,6 +99,13 @@ def prepare(
         raise ValueError("Output directory is not empty. Use --resume or --overwrite")
     with staged(path) as stream:
         stream.write(expected)
+    _ignore_all(out)
+
+
+def _ignore_all(out: Path) -> None:
+    """Keep Git away from the run. Like the archives, every start rewrites it."""
+    with staged(out / ".gitignore") as stream:
+        stream.write("*\n")
 
 
 @contextmanager
