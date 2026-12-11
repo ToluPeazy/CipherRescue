@@ -33,6 +33,20 @@ _TOL = 1e-9
 _EXACT_PHASES = ("reduction", "ilp")
 _COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _COUNTS = ("c1", "c2_review", "c3", "certified")
+_NUMBERS = ("delta", "objective", "lp_lower_bound", "planted_cost", "wall_seconds")
+_ROW_KEYS = {
+    "cell_id",
+    "instance_id",
+    "index",
+    "derived_seed",
+    "c3_classification",
+    "phase",
+    "selected",
+    *_COUNTS,
+    *_NUMBERS,
+}
+_ALTERNATIVE = "equal or cheaper alternative explanation"
+_ERROR = "solver or engine error"
 
 
 def evaluate(
@@ -73,11 +87,7 @@ def evaluate(
     c3 = selected == ground_truth
     classification = None
     if not c3:
-        classification = (
-            "equal or cheaper alternative explanation"
-            if valid
-            else "solver or engine error"
-        )
+        classification = _ALTERNATIVE if valid else _ERROR
     return {
         "c1": c1,
         "delta": delta,
@@ -148,6 +158,62 @@ def _manifest(
     }
 
 
+def _check_saved(row: dict[str, object], sample: Sample) -> None:
+    """Reject a checksummed row that its regenerated instance contradicts.
+
+    The unkeyed row hash detects damage, not edits. Recompute the set logic
+    exactly and compare the rounded planted cost within tolerance. Require only
+    implications of evaluate that need no threshold on rounded values.
+    """
+    if row.keys() != _ROW_KEYS:
+        raise ValueError("Result row has missing or unexpected fields")
+    selected = row["selected"]
+    classification = row["c3_classification"]
+    planted = row["planted_cost"]
+    if not (
+        all(isinstance(row[key], bool) for key in _COUNTS)
+        and all(type(row[key]) is int for key in ("index", "derived_seed"))
+        and all(
+            isinstance(row[key], int | float) and not isinstance(row[key], bool)
+            for key in _NUMBERS
+        )
+        and isinstance(planted, int | float)  # narrows it for the comparison below
+        and isinstance(row["phase"], str)
+        and classification in (None, _ALTERNATIVE, _ERROR)
+        and isinstance(selected, list)
+        and all(isinstance(name, str) for name in selected)
+        and selected == sorted(set(selected))
+    ):
+        raise ValueError("Result row has a field of the wrong type")
+    instance = sample.instance
+    names = set(selected)
+    if not names <= {reason.name for reason in instance.reasons}:
+        raise ValueError("Result row selects a reason outside its instance")
+    covered = {
+        signal
+        for pair in instance.covering_pairs
+        if {reason.name for reason in pair.reason_set} <= names
+        for signal in pair.covering_set
+    }
+    c1 = instance.universe <= covered
+    c3 = names == {reason.name for reason in sample.ground_truth}
+    expected = math.fsum(instance.costs[r] for r in sample.ground_truth)
+    if (
+        row["c1"] is not c1
+        or row["c3"] is not c3
+        or (classification is None) is not c3
+        or (classification == _ALTERNATIVE and not c1)
+        or abs(planted - expected) > _TOL
+    ):
+        raise ValueError("Result row contradicts its regenerated instance")
+    if row["certified"] and row["phase"] not in _EXACT_PHASES:
+        raise ValueError("Invalid certification of a non-exact solver phase")
+    if row["certified"] and not (c1 and classification != _ERROR):
+        raise ValueError("Invalid certification of a non-covering or wrong answer")
+    if not row["certified"] and not row["c2_review"]:
+        raise ValueError("Uncertified result row is not flagged for review")
+
+
 def _result(
     journal: BinaryIO, solver: SCPRSolver, cell_id: str, sample: Sample
 ) -> dict[str, object]:
@@ -161,8 +227,7 @@ def _result(
     if saved is not None:
         if any(saved.get(key) != value for key, value in identity.items()):
             raise ValueError("Unexpected or duplicate instance in results")
-        if saved.get("certified") and saved.get("phase") not in _EXACT_PHASES:
-            raise ValueError("Invalid certification of a non-exact solver phase")
+        _check_saved(saved, sample)
         return saved
     start = perf_counter()
     solution = solver.solve(sample.instance)

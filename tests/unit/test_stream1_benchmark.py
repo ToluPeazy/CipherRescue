@@ -9,9 +9,11 @@ import os
 import platform
 import re
 import stat
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -307,6 +309,115 @@ def test_resume_cannot_certify_a_fallback_even_with_a_valid_checksum(
     (tmp_path / "results.jsonl").write_bytes((canonical_json(first) + "\n").encode())
     with pytest.raises(ValueError, match="certification"):
         benchmark.run(tmp_path, smoke=True, resume=True)
+    assert len(solves) == 6
+
+
+def _rewrite_first_row(out: Path, edit: Callable[[dict[str, Any]], object]) -> bytes:
+    """Edit the first journal row and recompute its unkeyed checksum."""
+    path = out / "results.jsonl"
+    first, *rest = path.read_bytes().splitlines(keepends=True)
+    row = json.loads(first)
+    row.pop("row_hash")
+    edit(row)
+    row["row_hash"] = hashlib.sha256(canonical_json(row).encode()).hexdigest()
+    data = (canonical_json(row) + "\n").encode() + b"".join(rest)
+    path.write_bytes(data)
+    return data
+
+
+@pytest.mark.parametrize(
+    ("edit", "message"),
+    [
+        pytest.param(lambda row: row.pop("c1"), "fields", id="missing-key"),
+        pytest.param(lambda row: row.update(note=1), "fields", id="extra-key"),
+        pytest.param(lambda row: row.update(index=False), "type", id="bool-index"),
+        pytest.param(lambda row: row.update(c3=1), "type", id="integer-flag"),
+        pytest.param(lambda row: row.update(objective="2"), "type", id="text-cost"),
+        pytest.param(lambda row: row["selected"].reverse(), "type", id="unsorted"),
+        pytest.param(
+            lambda row: row["selected"].append(row["selected"][-1]),
+            "type",
+            id="repeated",
+        ),
+        pytest.param(
+            lambda row: row["selected"].append("F99"), "outside", id="foreign-reason"
+        ),
+        pytest.param(
+            lambda row: row.update(c1=False, c3=False),
+            "regenerated",
+            id="certified-without-c1",
+        ),
+        pytest.param(lambda row: row.update(c3=False), "regenerated", id="c3-flag"),
+        pytest.param(
+            lambda row: row.update(c3_classification=_ALTERNATIVE),
+            "regenerated",
+            id="classified-match",
+        ),
+        pytest.param(
+            lambda row: row.update(planted_cost=row["planted_cost"] + 1e-6),
+            "regenerated",
+            id="planted-cost",
+        ),
+        pytest.param(
+            lambda row: row.update(
+                selected=[],
+                c1=False,
+                c3=False,
+                c3_classification=_ALTERNATIVE,
+                certified=False,
+                c2_review=True,
+            ),
+            "regenerated",
+            id="alternative-non-cover",
+        ),
+        pytest.param(
+            lambda row: row.update(
+                selected=[], c1=False, c3=False, c3_classification=_ERROR
+            ),
+            "certification",
+            id="certified-non-cover",
+        ),
+        pytest.param(lambda row: row.update(certified=False), "review", id="unflagged"),
+    ],
+)
+def test_resume_rejects_a_checksummed_row_its_instance_contradicts(
+    tmp_path: Path,
+    solves: list[SCPRInstance],
+    edit: Callable[[dict[str, Any]], object],
+    message: str,
+) -> None:
+    benchmark.run(tmp_path, smoke=True)
+    before = _rewrite_first_row(tmp_path, edit)
+    with pytest.raises(ValueError, match=message):
+        benchmark.run(tmp_path, smoke=True, resume=True)
+    assert (tmp_path / "results.jsonl").read_bytes() == before
+    assert len(solves) == 6
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        pytest.param(
+            lambda row: row.update(phase="greedy", certified=False, c2_review=True),
+            id="fallback",
+        ),
+        # A stored delta of 1e-9 may round a true gap on either side of the
+        # review threshold, so neither flag value can be rejected.
+        pytest.param(lambda row: row.update(delta=1e-9), id="tight-rounded-gap"),
+        pytest.param(
+            lambda row: row.update(delta=1e-9, c2_review=True), id="loose-rounded-gap"
+        ),
+    ],
+)
+def test_resume_keeps_consistent_rows_without_rederiving_thresholds(
+    tmp_path: Path,
+    solves: list[SCPRInstance],
+    edit: Callable[[dict[str, Any]], object],
+) -> None:
+    benchmark.run(tmp_path, smoke=True)
+    data = _rewrite_first_row(tmp_path, edit)
+    benchmark.run(tmp_path, smoke=True, resume=True)
+    assert (tmp_path / "results.jsonl").read_bytes() == data
     assert len(solves) == 6
 
 
