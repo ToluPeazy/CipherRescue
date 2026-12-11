@@ -1,6 +1,16 @@
 # Stream 1 build and verification
 
-## Final review
+The sections from here to "Offline installation and discovery" record the
+original build at commit `2569025` (generator version 1, Windows, Python
+3.12.10). Their command transcripts are kept as run at that commit. The
+[Review](#review) section at the end describes the code as it is now and
+supersedes earlier statements where they differ. In particular, the
+generator is now version 2, the solver's MIP gap is 0, and the CLI needs
+`--smoke` or `--full`. The archive fingerprints below are version 1 values.
+
+## Builder's self-assessment at 2569025
+
+The review revised these verdicts. See [Review](#review).
 
 | Deliverable | Verdict | Evidence |
 | --- | --- | --- |
@@ -54,8 +64,8 @@ covered lines in the 23 original files remained covered.
 | File | Change and rationale |
 | --- | --- |
 | `docs/stream1/DESIGN.md` | Research decisions, derivations, spec cross-references, CLI contract and both archive grammars. |
-| `src/cipherrescue/stream1/parametric.py` | Bounded cells, versioned samples, taxonomy, local seed derivation, planted singleton partition, distractor ANDs and positive costs. |
-| `src/cipherrescue/stream1/grid.py` | Ordered 675-cell product and independent three-cell smoke subset. |
+| `src/cipherrescue/stream1/parametric.py` | Bounded cells, versioned samples, taxonomy, local seed derivation, planted singleton partition over base modes, distractor ANDs, positive costs and (since the review) the version 2 adversarial construction. |
+| `src/cipherrescue/stream1/grid.py` | Ordered 675-cell product and a three-cell smoke subset. The smoke cells are research cells C0002, C0178 and C0345, and their two instances equal those cells' first two replicates, so the subset is not independent. |
 | `src/cipherrescue/stream1/serialization.py` | Sorted fixed-precision JSON and SCPR text writers, bounded parsers and shared structural checks. |
 | `src/cipherrescue/stream1/benchmark.py` | Evaluator, manifest, CLI, per-instance timing and per-cell aggregation. |
 | `src/cipherrescue/stream1/_run_files.py` | Local path checks, staged file replacement and a flushed, checksummed results journal. |
@@ -63,7 +73,10 @@ covered lines in the 23 original files remained covered.
 | `tests/unit/test_stream1_parametric.py` | Check every grid coordinate, independently count incidences, enumerate small adversarial covers and exercise input limits. |
 | `tests/unit/test_stream1_serialization.py` | Check portable bytes, exact reconstruction, conjunctions, escaping and malformed or excessive input. |
 | `tests/unit/test_stream1_benchmark.py` | Hand-computed C1–C3 cases, certification, manifests, interrupted and repeated runs, corruption and output isolation. |
-| `tests/unit/test_stream1_solver_limits.py` | Two narrow, strict expected failures documenting existing solver behaviour. |
+| `tests/unit/test_stream1_solver_limits.py` | Strict expected failures documenting existing solver behaviour, plus the MIP-gap regression test added in review. |
+| `tests/unit/test_stream1_review.py` | Added in review: known-answer checks, real-solver smoke answers, archive, resume and mutation-guard cases. |
+| `src/cipherrescue/scpr/lp_solver.py` | Changed in review, with approval: the ILP's HiGHS relative MIP gap is set to 0 (`MIP_OPTIONS`). Nothing else in the solver changed. |
+| `docs/stream1/SPEC_EDITS.md` | Added in review: proposed specification edits with exact old and new text. |
 | `docs/stream1/BUILD_NOTES.md` | Review ledger, commands, evidence and outstanding decisions. |
 
 ### Generator and archive review
@@ -78,9 +91,10 @@ covered lines in the 23 original files remained covered.
   one reason even when its description names multiple base modes.
 - Random draws use a local stream, explicit Fisher–Yates shuffling and
   decimal Gaussian arithmetic. The six-place cost floor keeps the Gaussian
-  positive. Density budgets use integer half-up rounding. The adversarial
-  construction tests either a near tie or a misleading first greedy choice.
-  It does not guarantee a difficult ILP. No planted reason is reused by
+  positive. Density budgets use integer half-up rounding. The version 1
+  adversarial construction tested either a near tie or a misleading first
+  greedy choice. It did not guarantee a difficult ILP. The review replaced it
+  (generator version 2). No planted reason is reused by
   a distractor, and some sparse cells have unused reasons.
 - Checked both encodings of the first replicate of all 675 cells for exact
   equality with the input sample, without a solver. The size projection
@@ -123,7 +137,8 @@ Projected MiB for both archives: 85.7
   fail the check. The error category for a fallback does not imply an ILP
   implementation defect.
 - The two solver limits below were reproduced on hand-built inputs. No
-  solver code was changed. In the first case, forcing A leaves A in a
+  solver code was changed in the build. The review later set the ILP's MIP
+  gap to 0 and added two further limit reports (see Review). In the first case, forcing A leaves A in a
   residual AND with B while excluding it from the variable list. The engine
   falls back to greedy. Generated pairs avoid this pattern. In the second,
   the low-level ILP result reports 1.0 for an optimum of 0.75. The engine
@@ -168,6 +183,8 @@ The archive check below was repeated with `PYTHONHASHSEED` set to 0, 1, 42
 and 87654321 in separate processes. All four printed the same pair of
 digests. The checked-in assertions apply these same expected bytes across
 the CI interpreter matrix. This local check covers only Python 3.12.10.
+The review later reproduced the same version 1 digests on Linux with Python
+3.11.18, 3.12.3 and 3.13.18. Version 2 digests are in the Review section.
 
 ```powershell
 $env:PYTHONHASHSEED='0'
@@ -216,6 +233,13 @@ b2f51b83ad4c766d6fdaf60f440cda29425a58183ac5eadaeef20fefd9e2023d 50ab87f2ea10031
 3. Decide whether to address the two existing solver findings in a separate
    change before S-03. The current construction avoids the forced-reason
    case, and the harness evaluates the engine's recomputed objective.
+
+Review status: item 1 is answered by generator version 2. The levels,
+density and AND construction stay, but planting now uses only base modes
+and the adversarial family was rebuilt. Item 2 is recorded in DESIGN.md
+under "Departures from the specification", with proposed wording in
+SPEC_EDITS.md. Item 3 is still open for the two original findings. The
+separate MIP-gap finding was fixed.
 
 ## Smoke verification
 
@@ -676,3 +700,5 @@ The existing Linux workflow still targets Python 3.11–3.13 with the
 original lint, type and test configuration. The syntax check and fixed
 archive fingerprints support that matrix, but CI and cross-interpreter
 byte equality remain unverified here. No CI or dependency file changed.
+The review has since run the CI steps and checked byte equality on Linux
+with Python 3.11, 3.12 and 3.13. See [Review](#review).
