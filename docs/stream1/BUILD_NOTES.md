@@ -879,6 +879,14 @@ opens and has not run on this branch. No gate was run on Windows.
 Ranked by how much they could affect S-03 or how it is read. None blocks a
 smoke run.
 
+Release 0.1.0 resolved three of them. Decision 1: E1–E8 are applied to the
+specification and E9 and E10 are not (see SPEC_EDITS.md). Decision 4: the
+manifest is schema 2 and resume refuses a schema 1 folder. Decision 7: C3
+now labels `cheaper_alternative` and `equal_cost_alternative` separately,
+each row records `planted_overlap`, and `summary.csv` counts phases and C3
+classes per cell. The corpus bytes did not change. The table below is kept
+as written at review time.
+
 | # | Decision | Options and trade-offs |
 | --- | --- | --- |
 | 1 | Apply SPEC_EDITS.md | E1–E3 and E5–E8 are needed. E4 applies while `certified` counts exact answers with a positive gap, as implemented. E9 and E10 are optional. Apply them in a separate specification commit. Until then DESIGN.md lists every departure. |
