@@ -438,6 +438,10 @@ not require another solve. Each kept row must match the regenerated instance:
 exact keys and JSON types, selected IDs drawn from the instance, C1 and C3
 recomputed with AND semantics, the planted cost, and the implications between
 the flags. A row that fails is refused with an error rather than repaired.
+The solver's own outputs, its phase, LP bound and wall time, cannot be
+recomputed without solving again. A deliberate edit to them that keeps the
+row consistent is accepted, for example relabelling a `greedy` row as
+`reduction`.
 Archives and the summary are written to temporary files named
 `.stream1-<name>-<random>.partial` and then renamed. Resume and overwrite
 check and remove such leftovers from a killed run. They refuse a link or a

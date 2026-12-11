@@ -3,7 +3,7 @@
 These edits are proposals. The specification source has not been changed.
 
 - File: `docs/spec/CipherRescue_Comprehensive_Specification_v10.tex`
-- Version the line numbers refer to: last changed in commit `7c3a4c1`, 1,984 lines,
+- Version the line numbers refer to: last changed in commit `7c3a4c1`, 1,983 lines,
   SHA-256 `11372738787795ee31e6e4de360107fba01841552d3a52253bb5d20c366dc4ae`.
 - Each OLD block is one whole line, copied verbatim. Each occurs exactly once in the
   file. Leading spaces are significant.
