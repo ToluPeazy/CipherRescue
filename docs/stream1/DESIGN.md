@@ -253,10 +253,15 @@ with `ValueError`.
 ## Harness
 
 Use `python -m cipherrescue.stream1.benchmark --out DIR --smoke` for
-development. Only the researcher initiates the full run. A fresh directory
-is the default. Use `--resume` for a matching interrupted run or
-`--overwrite` to explicitly replace its managed output. A run manifest binds
-the grid hash to package, source revision, Python, SciPy, HiGHS and platform
+development. The full grid needs `--full` instead. Exactly one of the two is
+required, so omitting a flag cannot start a 13,500-instance run. Only the
+researcher initiates the full run. A fresh directory is the default. Use
+`--resume` for a matching interrupted run or `--overwrite` to explicitly
+replace its managed output. Overwrite proceeds only when the folder is empty
+or its `manifest.json` (at most 16 KiB) parses as a Stream 1 manifest with
+exactly the keys and `schema_version` this code writes. Otherwise it stops
+before deleting anything. A run manifest binds the grid hash to package,
+source revision, Python, SciPy, HiGHS, solver options and platform
 information. Instance records include identity, phase, wall time and the
 checks above. The CSV aggregates each cell separately. Timing fields are
 observations and cannot be byte-reproducible. Timings and gaps can use
@@ -277,12 +282,25 @@ A positive gap gets a review flag even for a certified integer solution.
 A zero LP bound, an excessive negative gap or an uncertified phase also
 merits review.
 Neither `greedy` nor `ilp_approx` earns certification, even at zero gap.
-The rate denominator includes fallback rows.
+The rate denominator includes fallback rows. A non-finite objective, LP
+bound or gap is stored as null. Such a row is never certified and always
+gets a review flag.
+
+The engine's ILP now runs with a HiGHS relative MIP gap of 0
+(`scpr.lp_solver.MIP_OPTIONS`, recorded as `solver_options` in the
+manifest). The default of 1e-4 let a near-tie cover above the optimum be
+reported as optimal. SciPy's `linprog` does not expose HiGHS's absolute gap
+or its feasibility tolerance without a warning, so both keep their 1e-6
+defaults. With costs at six decimal places, an exact phase can still return
+a cover one cost unit (1e-6) above the optimum. Review stress tests produced
+this, but it was never seen in grid samples. Such a row has a gap above
+1e-9, so it gets a review flag and does not count toward spec C2.
 
 | File | Contents |
 | --- | --- |
 | `corpus.jsonl`, `corpus.txt` | Same generated samples in the two archive formats |
-| `manifest.json` | `schema_version`, `generator_version`, `package_version`, `git_commit`, `python_version`, `scipy_version`, `highs_version`, `platform`, `grid_hash`, `smoke`, `cells`, `instances` |
+| `manifest.json` | `schema_version`, `generator_version`, `package_version`, `git_commit`, `python_version`, `scipy_version`, `highs_version`, `solver_options`, `platform`, `grid_hash`, `smoke`, `cells`, `instances` |
+| `.gitignore` | The single line `*`, so a run folder inside a checkout stays untracked |
 | `results.jsonl` | `cell_id`, `instance_id`, `index`, `derived_seed`, `wall_seconds`, `phase`, `selected`, `objective`, `lp_lower_bound`, `planted_cost`, `c1`, `delta`, `c2_review`, `certified`, `c3`, `c3_classification`, `row_hash` |
 | `summary.csv` | `cell_id`, cell fields, `count`, `c1_count`, `c2_review_count`, `c3_count`, `certified_count`, `certified_rate` |
 
@@ -301,9 +319,18 @@ row object without the checksum itself, with nine decimal places. This
 helps detect accidental corruption. Neither hash authenticates its input.
 
 Use a single writer and a trusted local parent directory. The output path
-must avoid parent traversal, links and reparse points. Managed files must
-be regular files with a single link. On resume the manifest must match,
-including its source revision. The runner retains the complete LF-terminated
-prefix of result records, discards a torn last record and regenerates the
-deterministic archives and summary. A complete row does not require another
-solve. Explicit overwrite applies only to managed files.
+must avoid parent traversal, links and reparse points. The six managed files
+must be regular files with a single link. On resume the manifest must match,
+including its source revision and solver options. The runner retains the
+complete LF-terminated prefix of result records, discards a torn last record
+and regenerates the deterministic archives and summary. A complete row does
+not require another solve. Each kept row must match the regenerated instance:
+exact keys and JSON types, selected IDs drawn from the instance, C1 and C3
+recomputed with AND semantics, the planted cost, and the implications between
+the flags. A row that fails is refused with an error rather than repaired.
+Archives and the summary are written to temporary files named
+`.stream1-<name>-<random>.partial` and then renamed. Resume and overwrite
+check and remove such leftovers from a killed run. They refuse a link or a
+non-regular file. A missing or edited `.gitignore` is restored on resume.
+Explicit overwrite applies only to managed files and leftovers, and only in
+an empty folder or a Stream 1 run folder.

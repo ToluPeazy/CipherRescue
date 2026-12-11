@@ -59,7 +59,7 @@ covered lines in the 23 original files remained covered.
 | `src/cipherrescue/stream1/serialization.py` | Sorted fixed-precision JSON and SCPR text writers, bounded parsers and shared structural checks. |
 | `src/cipherrescue/stream1/benchmark.py` | Evaluator, manifest, CLI, per-instance timing and per-cell aggregation. |
 | `src/cipherrescue/stream1/_run_files.py` | Local path checks, staged file replacement and a flushed, checksummed results journal. |
-| `.gitignore` | Ignore `/stream1-output/`. Use that directory for local runs. Custom destinations need their own exclusion if inside a checkout. |
+| `.gitignore` | Ignore `/stream1-output/`. Use that directory for local runs. Since the review, every run folder also gets its own managed `.gitignore` containing `*`, so custom destinations inside a checkout stay untracked too. |
 | `tests/unit/test_stream1_parametric.py` | Check every grid coordinate, independently count incidences, enumerate small adversarial covers and exercise input limits. |
 | `tests/unit/test_stream1_serialization.py` | Check portable bytes, exact reconstruction, conjunctions, escaping and malformed or excessive input. |
 | `tests/unit/test_stream1_benchmark.py` | Hand-computed C1–C3 cases, certification, manifests, interrupted and repeated runs, corruption and output isolation. |
