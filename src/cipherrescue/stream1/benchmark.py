@@ -31,6 +31,9 @@ from .parametric import GENERATOR_VERSION, Cell, Sample, generate_cell
 from .serialization import canonical_json, dumps_json, dumps_text
 
 _TOL = 1e-9
+# Stored numbers have nine decimal places, so each can move by up to 5e-10.
+_SLACK = 2e-9
+_MAX_INT = 2**53
 _EXACT_PHASES = ("reduction", "ilp")
 _COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _COUNTS = ("c1", "c2_review", "c3", "certified")
@@ -161,27 +164,38 @@ def _manifest(
     }
 
 
+def _number(value: object) -> float:
+    """Read a JSON number that a float represents exactly, or reject the row."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int | float)
+        or (isinstance(value, int) and abs(value) > _MAX_INT)
+        or not math.isfinite(value)
+    ):
+        raise ValueError("Result row has a field of the wrong type")
+    return float(value)
+
+
 def _check_saved(row: dict[str, object], sample: Sample) -> None:
     """Reject a checksummed row that its regenerated instance contradicts.
 
     The unkeyed row hash detects damage, not edits. Recompute the set logic
-    exactly and compare the rounded planted cost within tolerance. Require only
-    implications of evaluate that need no threshold on rounded values.
+    exactly and compare stored numbers within a slack for their rounding.
+    Require only those implications of evaluate that the slack cannot reverse.
     """
     if row.keys() != _ROW_KEYS:
         raise ValueError("Result row has missing or unexpected fields")
+    planted = _number(row["planted_cost"])
+    _number(row["wall_seconds"])
+    objective, bound, delta = (
+        None if row[key] is None else _number(row[key])
+        for key in ("objective", "lp_lower_bound", "delta")
+    )
     selected = row["selected"]
     classification = row["c3_classification"]
-    planted = row["planted_cost"]
     if not (
         all(isinstance(row[key], bool) for key in _COUNTS)
         and all(type(row[key]) is int for key in ("index", "derived_seed"))
-        and all(
-            (isinstance(row[key], int | float) and not isinstance(row[key], bool))
-            or (key in _NULLABLE and row[key] is None)
-            for key in _NUMBERS
-        )
-        and isinstance(planted, int | float)  # narrows it for the comparison below
         and isinstance(row["phase"], str)
         and classification in (None, _ALTERNATIVE, _ERROR)
         and isinstance(selected, list)
@@ -202,12 +216,14 @@ def _check_saved(row: dict[str, object], sample: Sample) -> None:
     c1 = instance.universe <= covered
     c3 = names == {reason.name for reason in sample.ground_truth}
     expected = math.fsum(instance.costs[r] for r in sample.ground_truth)
+    cost = math.fsum(instance.costs[r] for r in instance.reasons if r.name in names)
     if (
         row["c1"] is not c1
         or row["c3"] is not c3
         or (classification is None) is not c3
         or (classification == _ALTERNATIVE and not c1)
         or abs(planted - expected) > _TOL
+        or (objective is not None and abs(objective - cost) > _SLACK)
     ):
         raise ValueError("Result row contradicts its regenerated instance")
     if row["certified"] and row["phase"] not in _EXACT_PHASES:
@@ -216,8 +232,26 @@ def _check_saved(row: dict[str, object], sample: Sample) -> None:
         raise ValueError("Invalid certification of a non-covering or wrong answer")
     if row["certified"] and any(row[key] is None for key in _NULLABLE):
         raise ValueError("Invalid certification without a finite cost and bound")
+    if objective is None or bound is None:
+        consistent = delta is None
+    else:
+        consistent = delta is not None and abs(delta - (objective - bound)) <= _SLACK
+    if not consistent:
+        raise ValueError("Result row gap is not its objective minus its bound")
+    if (
+        row["certified"]
+        and objective is not None
+        and bound is not None
+        and delta is not None
+        and (bound < -_SLACK or delta < -_SLACK or objective > planted + _SLACK)
+    ):
+        raise ValueError("Invalid certification of a negative gap or a costlier answer")
     if not row["certified"] and not row["c2_review"]:
         raise ValueError("Uncertified result row is not flagged for review")
+    if not row["c2_review"] and (
+        (delta is not None and delta > _SLACK) or (bound is not None and bound <= 0)
+    ):
+        raise ValueError("Result row with a gap or no positive bound lacks review")
 
 
 def _result(

@@ -422,6 +422,17 @@ def test_resume_cannot_certify_a_fallback_even_with_a_valid_checksum(
     assert len(solves) == 6
 
 
+def _certify_a_costlier_superset(row: dict[str, Any]) -> None:
+    """Relabel the plant plus one spare reason as a certified alternative."""
+    costs = {
+        r.name: c for r, c in next(generate_cell(SMOKE_GRID[0])).instance.costs.items()
+    }
+    row["selected"] = sorted([*row["selected"], min(set(costs) - set(row["selected"]))])
+    row["objective"] = math.fsum(costs[name] for name in row["selected"])
+    row["delta"] = row["objective"] - row["lp_lower_bound"]
+    row.update(c3=False, c3_classification=_ALTERNATIVE, c2_review=True)
+
+
 def _rewrite_first_row(out: Path, edit: Callable[[dict[str, Any]], object]) -> bytes:
     """Edit the first journal row and recompute its unkeyed checksum."""
     path = out / "results.jsonl"
@@ -471,6 +482,8 @@ def _rewrite_first_row(out: Path, edit: Callable[[dict[str, Any]], object]) -> b
         pytest.param(
             lambda row: row.update(
                 selected=[],
+                objective=0.0,
+                delta=-row["lp_lower_bound"],
                 c1=False,
                 c3=False,
                 c3_classification=_ALTERNATIVE,
@@ -482,7 +495,12 @@ def _rewrite_first_row(out: Path, edit: Callable[[dict[str, Any]], object]) -> b
         ),
         pytest.param(
             lambda row: row.update(
-                selected=[], c1=False, c3=False, c3_classification=_ERROR
+                selected=[],
+                objective=0.0,
+                delta=-row["lp_lower_bound"],
+                c1=False,
+                c3=False,
+                c3_classification=_ERROR,
             ),
             "certification",
             id="certified-non-cover",
@@ -495,6 +513,38 @@ def _rewrite_first_row(out: Path, edit: Callable[[dict[str, Any]], object]) -> b
             lambda row: row.update(lp_lower_bound=None),
             "certification",
             id="certified-null-bound",
+        ),
+        pytest.param(
+            lambda row: row.update(planted_cost=10**400), "type", id="overflowing-int"
+        ),
+        pytest.param(
+            lambda row: row.update(wall_seconds=2**53 + 1), "type", id="inexact-int"
+        ),
+        pytest.param(
+            lambda row: row.update(objective=99.0, delta=99.0 - row["lp_lower_bound"]),
+            "regenerated",
+            id="objective-not-cost",
+        ),
+        pytest.param(
+            lambda row: row.update(delta=-7.0), "minus", id="gap-not-difference"
+        ),
+        pytest.param(
+            lambda row: row.update(delta=None, certified=False, c2_review=True),
+            "minus",
+            id="null-gap",
+        ),
+        pytest.param(
+            lambda row: row.update(lp_lower_bound=-5.0, delta=row["objective"] + 5.0),
+            "certification",
+            id="negative-bound",
+        ),
+        pytest.param(
+            _certify_a_costlier_superset, "certification", id="costlier-than-plant"
+        ),
+        pytest.param(
+            lambda row: row.update(lp_lower_bound=row["objective"] - 1.0, delta=1.0),
+            "review",
+            id="unflagged-gap",
         ),
     ],
 )
@@ -524,6 +574,17 @@ def test_resume_rejects_a_checksummed_row_its_instance_contradicts(
         pytest.param(lambda row: row.update(delta=1e-9), id="tight-rounded-gap"),
         pytest.param(
             lambda row: row.update(delta=1e-9, c2_review=True), id="loose-rounded-gap"
+        ),
+        # Nine-place rounding moves each stored number by up to 5e-10.
+        pytest.param(
+            lambda row: row.update(objective=row["objective"] + 1e-9, delta=1e-9),
+            id="rounded-cost",
+        ),
+        pytest.param(
+            lambda row: row.update(
+                lp_lower_bound=row["lp_lower_bound"] + 1.5e-9, delta=-1.5e-9
+            ),
+            id="rounded-bound",
         ),
     ],
 )
