@@ -40,15 +40,31 @@ The proposed levels sample each specified range, including both endpoints.
 The Cartesian product has 5 × 5 × 3 × 3 × 3 = **675 cells** and **13,500
 instances**. Smaller sample counts are for development and smoke checks only.
 
-For capacity planning, allow roughly 15–135 seconds for generation and
-encoding alone on one core, assuming 1–10 ms per instance. Allow about
-86 MiB for both archives combined. This extrapolates from the encoded
-length of the first replicate in each cell without running the solver.
-The mean cell has 24 signals and 21 reasons, with about 168 additional
-incidences. Pair grouping and description lengths affect actual size.
-These are sizing assumptions, excluding solver time, logs, temporary files
-and filesystem overhead. They are independent of the web generator target
-on line 1821.
+For capacity planning, the full grid with generator version 2 and a zero MIP
+gap was measured on one core of a 4-core 2.3 GHz Xeon (Linux, Python 3.12,
+SciPy 1.18.1, HiGHS 1.12.0). Generation and encoding of all 13,500 instances
+took 14.8 s. Two solves per cell (1,350 in total) give a projected solve
+time of about 200 s, and about 245 s if every instance took its cell's
+sampled maximum. Including the journal, the whole run comes to about
+3.6 minutes, and up to about 4.4 minutes. Solving is about 92% of that. The
+slowest sampled instance took 557 ms (C0536: n = 35, r = 35, d = 0.6,
+Gaussian, k = 3). Adversarial cells averaged 9 ms. The ILP has no time
+limit, so two samples per cell cannot bound the tail. Each journal row is
+synced to disk, which adds about 2 s here. A slow-sync filesystem adds about
+2 minutes per 10 ms of sync time. Disk use is about 91 MiB:
+
+| File | Size |
+| --- | --- |
+| `corpus.jsonl` | 46.80 MiB (exact) |
+| `corpus.txt` | 38.82 MiB (exact) |
+| `results.jsonl` | about 5.5 MiB (at most 6.1 MiB) |
+| `summary.csv` | about 43 KB |
+| `manifest.json`, `.gitignore` | under 1 KB |
+
+These figures are planning estimates from sampled solves. They exclude
+logs and filesystem overhead and are independent of the web generator
+target on line 1821. The CLI prints nothing until it finishes. Progress can
+be followed by counting lines in `results.jsonl`.
 
 ## Reproduction and API
 
