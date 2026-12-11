@@ -37,6 +37,9 @@ _MAX_INT = 2**53
 _EXACT_PHASES = ("reduction", "ilp")
 _COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _COUNTS = ("c1", "c2_review", "c3", "certified")
+# Run manifest and results format. The corpus record format is separate:
+# serialization.SCHEMA_VERSION stays 1 because the corpus bytes are unchanged.
+MANIFEST_SCHEMA_VERSION = 2
 _NUMBERS = ("delta", "objective", "lp_lower_bound", "planted_cost", "wall_seconds")
 _NULLABLE = ("delta", "objective", "lp_lower_bound")
 _ROW_KEYS = {
@@ -148,7 +151,7 @@ def _manifest(
         raise ValueError("Expected a full lowercase Git commit matching the checkout")
     cells = canonical_json([asdict(cell) for cell in grid], precision=6)
     return {
-        "schema_version": 1,
+        "schema_version": MANIFEST_SCHEMA_VERSION,
         "generator_version": GENERATOR_VERSION,
         "package_version": __version__,
         "git_commit": revision or git_commit,

@@ -203,7 +203,7 @@ def test_cli_manifest_archives_and_certified_denominator(
         "cells",
         "instances",
     }
-    assert manifest["schema_version"] == 1
+    assert manifest["schema_version"] == 2
     assert manifest["generator_version"] == GENERATOR_VERSION
     assert manifest["package_version"] == __version__
     assert manifest["python_version"] == platform.python_version()
@@ -392,6 +392,37 @@ def test_restart_refuses_a_link_named_like_a_staged_file(
             benchmark.run(out, smoke=True, resume=resume, overwrite=not resume)
     assert link.is_symlink()
     assert outside.read_bytes() == b"unchanged"
+    assert len(solves) == 6
+
+
+def test_run_writes_the_published_corpus_under_manifest_schema_2(
+    tmp_path: Path, solves: list[SCPRInstance]
+) -> None:
+    benchmark.run(tmp_path, smoke=True)
+    manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["schema_version"] == 2
+    digests = [
+        hashlib.sha256((tmp_path / name).read_bytes()).hexdigest()
+        for name in ("corpus.jsonl", "corpus.txt")
+    ]
+    assert digests == [
+        "6f50abef5335914429a2717df946a5c97c6df66cd3c1f7a6410b5bc83ea616da",
+        "46640d6517aa9fbc7b8548c6f72779c396366aab691bdb38aca854f479c57030",
+    ]
+
+
+def test_resume_refuses_a_version_1_run_folder(
+    tmp_path: Path, solves: list[SCPRInstance]
+) -> None:
+    benchmark.run(tmp_path, smoke=True)
+    manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    manifest.pop("solver_options")
+    old = (canonical_json({**manifest, "schema_version": 1}) + "\n").encode()
+    (tmp_path / "manifest.json").write_bytes(old)
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    with pytest.raises(ValueError, match="manifest schema 1.*fresh run folder"):
+        benchmark.run(tmp_path, smoke=True, resume=True)
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
     assert len(solves) == 6
 
 
@@ -757,7 +788,7 @@ def test_overwrite_refuses_a_folder_that_is_not_a_stream1_run(
         "not JSON": b"{unfinished",
         "foreign": b'{"tool": "other", "version": 3}\n',
         "list": b"[]\n",
-        "other schema": canonical_json({**ours, "schema_version": 2}).encode(),
+        "other schema": canonical_json({**ours, "schema_version": 1}).encode(),
         "oversized": b"{" + b" " * 16_384 + b"}",
     }[manifest]
     if content is not None:
