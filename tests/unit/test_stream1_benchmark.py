@@ -37,7 +37,8 @@ from cipherrescue.stream1.serialization import canonical_json, loads_json, loads
 
 _A, _B, _C = Reason("A"), Reason("B"), Reason("C")
 _TRUTH = frozenset({_A, _B})
-_ALTERNATIVE = "equal or cheaper alternative explanation"
+_CHEAPER = "cheaper_alternative"
+_EQUAL = "equal_cost_alternative"
 _ERROR = "solver or engine error"
 
 
@@ -129,13 +130,14 @@ def test_c2_bound_anomalies_and_roundoff(
     assert checks["c2_review"] is review
 
 
-@pytest.mark.parametrize("cost", [1.99, 2.0])
-def test_c3_valid_cheaper_or_equal_explanation(cost: float) -> None:
+@pytest.mark.parametrize(("cost", "label"), [(1.99, _CHEAPER), (2.0, _EQUAL)])
+def test_c3_valid_cheaper_or_equal_explanation(cost: float, label: str) -> None:
     solution = _answer(frozenset({_C}), alternative_cost=cost)
     checks = benchmark.evaluate(solution, _TRUTH)
     assert checks["c1"] is True
     assert checks["c3"] is False
-    assert checks["c3_classification"] == _ALTERNATIVE
+    assert checks["c3_classification"] == label
+    assert checks["planted_overlap"] == 0
     assert checks["certified"] is True
     assert checks["planted_cost"] == 2.0
     assert checks["objective"] == cost
@@ -467,9 +469,16 @@ def test_reject_incompatible_or_corrupt_checkpoint(
     assert len(solves) == 6
 
 
-@pytest.mark.parametrize("phase", ["greedy", "ilp_approx", "unknown"])
+@pytest.mark.parametrize(
+    ("phase", "message"),
+    [
+        ("greedy", "certification"),
+        ("ilp_approx", "certification"),
+        ("unknown", "wrong type"),
+    ],
+)
 def test_resume_cannot_certify_a_fallback_even_with_a_valid_checksum(
-    tmp_path: Path, solves: list[SCPRInstance], phase: str
+    tmp_path: Path, solves: list[SCPRInstance], phase: str, message: str
 ) -> None:
     benchmark.run(tmp_path, smoke=True)
     first = _rows(tmp_path)[0]
@@ -478,7 +487,7 @@ def test_resume_cannot_certify_a_fallback_even_with_a_valid_checksum(
     first["phase"] = phase
     first["row_hash"] = hashlib.sha256(canonical_json(first).encode()).hexdigest()
     (tmp_path / "results.jsonl").write_bytes((canonical_json(first) + "\n").encode())
-    with pytest.raises(ValueError, match="certification"):
+    with pytest.raises(ValueError, match=message):
         benchmark.run(tmp_path, smoke=True, resume=True)
     assert len(solves) == 6
 
@@ -491,7 +500,7 @@ def _certify_a_costlier_superset(row: dict[str, Any]) -> None:
     row["selected"] = sorted([*row["selected"], min(set(costs) - set(row["selected"]))])
     row["objective"] = math.fsum(costs[name] for name in row["selected"])
     row["delta"] = row["objective"] - row["lp_lower_bound"]
-    row.update(c3=False, c3_classification=_ALTERNATIVE, c2_review=True)
+    row.update(c3=False, c3_classification=_EQUAL, c2_review=True)
 
 
 def _offer_a_costlier_superset(row: dict[str, Any]) -> None:
@@ -537,7 +546,16 @@ def _rewrite_first_row(out: Path, edit: Callable[[dict[str, Any]], object]) -> b
         ),
         pytest.param(lambda row: row.update(c3=False), "regenerated", id="c3-flag"),
         pytest.param(
-            lambda row: row.update(c3_classification=_ALTERNATIVE),
+            lambda row: row.update(planted_overlap=row["planted_overlap"] - 1),
+            "regenerated",
+            id="overlap-count",
+        ),
+        pytest.param(
+            lambda row: row.update(planted_overlap=True), "type", id="bool-overlap"
+        ),
+        pytest.param(lambda row: row.update(phase="exact"), "type", id="phase-name"),
+        pytest.param(
+            lambda row: row.update(c3_classification=_CHEAPER),
             "regenerated",
             id="classified-match",
         ),
@@ -553,9 +571,10 @@ def _rewrite_first_row(out: Path, edit: Callable[[dict[str, Any]], object]) -> b
                 delta=-row["lp_lower_bound"],
                 c1=False,
                 c3=False,
-                c3_classification=_ALTERNATIVE,
+                c3_classification=_CHEAPER,
                 certified=False,
                 c2_review=True,
+                planted_overlap=0,
             ),
             "regenerated",
             id="alternative-non-cover",
@@ -568,6 +587,7 @@ def _rewrite_first_row(out: Path, edit: Callable[[dict[str, Any]], object]) -> b
                 c1=False,
                 c3=False,
                 c3_classification=_ERROR,
+                planted_overlap=0,
             ),
             "certification",
             id="certified-non-cover",
@@ -632,13 +652,26 @@ def test_resume_rejects_a_checksummed_row_its_instance_contradicts(
     assert len(solves) == 6
 
 
-@pytest.mark.parametrize(("finite", "accepted"), [(True, True), (False, False)])
-def test_saved_alternative_needs_a_finite_cost(finite: bool, accepted: bool) -> None:
-    """A cheaper alternative stands only with the finite cost evaluate compared."""
+@pytest.mark.parametrize(
+    ("label", "finite", "overlap", "accepted"),
+    [
+        pytest.param(_CHEAPER, True, 0, True, id="cheaper"),
+        pytest.param(_EQUAL, True, 0, False, id="cheaper-called-equal"),
+        pytest.param(_CHEAPER, False, 0, False, id="cheaper-without-cost"),
+        pytest.param(_ERROR, True, 0, False, id="valid-called-error"),
+        pytest.param(_ERROR, False, 0, True, id="error-without-cost"),
+        pytest.param(_CHEAPER, True, 1, False, id="overlap-off-by-one"),
+    ],
+)
+def test_saved_alternative_label_is_recomputed(
+    label: str, finite: bool, overlap: int, accepted: bool
+) -> None:
+    """Resume rederives the label from costs it can recompute exactly."""
     sample = next(generate_cell(SMOKE_GRID[0]))
     spare = min(
         set(sample.instance.reasons) - sample.ground_truth, key=lambda r: r.name
     )
+    # The plant becomes a strictly cheaper cover of a costlier planted set.
     costlier = replace(sample, ground_truth=sample.ground_truth | {spare})
     cost = math.fsum(sample.instance.costs[r] for r in sample.ground_truth)
     row: dict[str, object] = {
@@ -654,12 +687,13 @@ def test_saved_alternative_needs_a_finite_cost(finite: bool, accepted: bool) -> 
         "planted_cost": math.fsum(
             sample.instance.costs[r] for r in costlier.ground_truth
         ),
+        "planted_overlap": len(sample.ground_truth) + overlap,
         "wall_seconds": 0.0,
         "c1": True,
         "c2_review": True,
         "certified": False,
         "c3": False,
-        "c3_classification": _ALTERNATIVE,
+        "c3_classification": label,
     }
     if accepted:
         benchmark._check_saved(row, costlier)
@@ -747,6 +781,60 @@ def test_non_finite_solver_value_is_recorded_for_review(
             assert int(group["certified_count"]) == 0
             assert int(group["c2_review_count"]) == 2
             assert int(group["c1_count"]) == int(group["c3_count"]) == 2
+
+
+def _padded(phase: str | None = None) -> Callable[..., SCPRSolution]:
+    """Return each answer plus one spare reason at its true, higher cost."""
+    solve = SCPRSolver.solve
+
+    def padded(self: SCPRSolver, instance: SCPRInstance) -> SCPRSolution:
+        solution = solve(self, instance)
+        spare = min(instance.reasons - solution.optimal_reasons, key=lambda r: r.name)
+        chosen = solution.optimal_reasons | {spare}
+        return replace(
+            solution,
+            optimal_reasons=chosen,
+            objective_value=math.fsum(instance.costs[r] for r in chosen),
+            solver_phase=phase or solution.solver_phase,
+        )
+
+    return padded
+
+
+def test_summary_counts_phases_and_c3_classes(
+    tmp_path: Path, solves: list[SCPRInstance], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(SCPRSolver, "solve", _padded())
+    benchmark.run(tmp_path, smoke=True)
+    with (tmp_path / "summary.csv").open(encoding="utf-8", newline="") as stream:
+        groups = list(csv.DictReader(stream))
+    assert len(groups) == 3
+    totals = dict.fromkeys(benchmark._PHASES, 0)
+    for group in groups:
+        count = int(group["count"])
+        for phase in totals:
+            totals[phase] += int(group[f"phase_{phase}_count"])
+        assert sum(int(group[f"phase_{p}_count"]) for p in totals) == count
+        assert int(group["c3_error_count"]) == count
+        assert int(group["c3_cheaper_count"]) == int(group["c3_equal_cost_count"]) == 0
+        assert int(group["c3_count"]) == int(group["certified_count"]) == 0
+        assert int(group["c2_review_count"]) == count
+    # The fixture cycles ilp, greedy, reduction and ilp_approx over six samples.
+    assert totals == {"reduction": 1, "ilp": 2, "ilp_approx": 1, "greedy": 2}
+    for row in _rows(tmp_path):
+        selected = row["selected"]
+        assert isinstance(selected, list)
+        assert row["planted_overlap"] == len(selected) - 1
+    benchmark.run(tmp_path, smoke=True, resume=True)
+    assert len(solves) == 6
+
+
+def test_unknown_solver_phase_stops_the_run(
+    tmp_path: Path, solves: list[SCPRInstance], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(SCPRSolver, "solve", _padded("experimental"))
+    with pytest.raises(ValueError, match="Unknown solver phase"):
+        benchmark.run(tmp_path, smoke=True)
 
 
 def test_overwrite_is_explicit_and_only_replaces_managed_files(

@@ -34,7 +34,8 @@ from cipherrescue.stream1.serialization import (
     loads_text,
 )
 
-_ALTERNATIVE = "equal or cheaper alternative explanation"
+_CHEAPER = "cheaper_alternative"
+_EQUAL = "equal_cost_alternative"
 _ERROR = "solver or engine error"
 _LIMIT = 131_072
 
@@ -129,7 +130,13 @@ def test_real_solver_and_evaluate_match_hand_computed_optima(case: str) -> None:
     assert checks["certified"] is True
     assert checks["c2_review"] is False
     assert checks["c3"] is (planted == optimum)
-    assert checks["c3_classification"] == (None if planted == optimum else _ALTERNATIVE)
+    planted_cost = sum(costs[name] for name in planted.split())
+    expected = None if planted == optimum else _CHEAPER
+    if expected and value == pytest.approx(planted_cost, abs=1e-9):
+        expected = _EQUAL
+    assert checks["c3_classification"] == expected
+    shared = set(planted.split()) & set(optimum.split())
+    assert checks["planted_overlap"] == len(shared)
     assert checks["selected"] == sorted(optimum.split())
 
 
@@ -199,18 +206,18 @@ def test_equal_cost_alternative_is_classified_not_rejected() -> None:
     assert checks["certified"] is True
     assert checks["c3"] is (solution.optimal_reasons == truth)
     if checks["c3"] is False:
-        assert checks["c3_classification"] == _ALTERNATIVE
+        assert checks["c3_classification"] == _EQUAL
 
     tie = SCPRSolution(instance, alternative, 1.0, 1.0, {}, frozenset(), "ilp")
     checks = benchmark.evaluate(tie, truth)
-    assert (checks["c3"], checks["c3_classification"]) == (False, _ALTERNATIVE)
+    assert (checks["c3"], checks["c3_classification"]) == (False, _EQUAL)
     assert checks["certified"] is True
     assert checks["delta"] == 0.0
 
 
 @pytest.mark.parametrize(
     ("extra", "classification", "certified"),
-    [(0.0, _ALTERNATIVE, True), (1e-6, _ERROR, False)],
+    [(0.0, _EQUAL, True), (1e-6, _ERROR, False)],
 )
 def test_alternative_cost_tolerance_absorbs_only_rounding(
     extra: float, classification: str, certified: bool
@@ -231,6 +238,33 @@ def test_alternative_cost_tolerance_absorbs_only_rounding(
     assert checks["certified"] is certified
 
 
+# Planted P1 P2 at cost 1.0; each case names the answer, its cost and the result.
+_C3_CASES = {
+    "tie": ("Q1 Q2", {"Q1": 0.4, "Q2": 0.6}, _EQUAL, 0, True),
+    "strictly cheaper": ("Q1 Q2", {"Q1": 0.3, "Q2": 0.4}, _CHEAPER, 0, True),
+    "partial overlap": ("P1 Q2", {"Q1": 0.9, "Q2": 0.2}, _CHEAPER, 1, True),
+    "costlier": ("Q1 Q2", {"Q1": 0.6, "Q2": 0.6}, _ERROR, 0, False),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_C3_CASES))
+def test_c3_known_answers_split_alternatives_and_count_overlap(case: str) -> None:
+    answer, extra, label, overlap, certified = _C3_CASES[case]
+    instance = _instance(
+        [("s1", "P1"), ("s2", "P2"), ("s1", "Q1"), ("s2", "Q2")],
+        {"P1": 0.5, "P2": 0.5, **extra},
+    )
+    chosen = _named(instance, answer)
+    cost = sum(instance.costs[r] for r in chosen)
+    solution = SCPRSolution(instance, chosen, cost, cost, {}, frozenset(), "ilp")
+    checks = benchmark.evaluate(solution, _named(instance, "P1 P2"))
+    assert checks["c1"] is True
+    assert checks["c3"] is False
+    assert checks["c3_classification"] == label
+    assert checks["planted_overlap"] == overlap
+    assert checks["certified"] is certified
+
+
 @pytest.mark.parametrize("phase", ["ilp_approx", "greedy"])
 @pytest.mark.parametrize("selected", ["P1 P2", "D1 D2"])
 def test_fallback_phase_with_zero_gap_is_never_certified(
@@ -248,7 +282,7 @@ def test_fallback_phase_with_zero_gap_is_never_certified(
     assert checks["certified"] is False
     assert checks["c2_review"] is True
     assert checks["c3"] is (chosen == truth)
-    assert checks["c3_classification"] == (None if chosen == truth else _ALTERNATIVE)
+    assert checks["c3_classification"] == (None if chosen == truth else _CHEAPER)
     exact = benchmark.evaluate(replace(answer, solver_phase="ilp"), truth)
     assert exact["certified"] is True
     assert exact["c2_review"] is False
