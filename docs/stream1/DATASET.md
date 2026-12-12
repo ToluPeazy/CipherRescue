@@ -135,7 +135,18 @@ python3 -m venv .venv
 .venv/bin/python -m pip install --require-hashes -r requirements.lock
 .venv/bin/python -m pip install --no-deps -e .
 .venv/bin/python -m cipherrescue.stream1.benchmark --full --out stream1-output/full --git-commit "$(git rev-parse HEAD)"
+```
+
+Then check the digests. On Linux:
+
+```bash
 sha256sum stream1-output/full/corpus.jsonl stream1-output/full/corpus.txt
+```
+
+On macOS, which has no `sha256sum` by default:
+
+```bash
+shasum -a 256 stream1-output/full/corpus.jsonl stream1-output/full/corpus.txt
 ```
 
 The command also solves every instance and writes `results.jsonl`,
