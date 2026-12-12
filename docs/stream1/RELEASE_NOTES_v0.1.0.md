@@ -12,8 +12,10 @@ through pull request #7.
   Test on Python 3.11, 3.12 and 3.13.
 - Tag `v0.1.0` (annotated, tag object `7ecc52b`) points at that commit.
 - Corpus deposited on Zenodo: https://doi.org/10.5281/zenodo.25109889. The deposit holds
-  `corpus.jsonl`, `corpus.txt` and `DATASET.md` (SHA-256
-  `4cfb69d44a2c5435759ad6e807e6b4d6b198dde0ad6bbd1ee975be7a0ae5428f`).
+  `corpus.jsonl`, `corpus.txt` and `DATASET.md` as at tag `v0.1.0`; the
+  Deposit files table below gives their digests. The repository copy of
+  `DATASET.md` has changed since (it now cites the DOI), so its digest no
+  longer matches the archived file.
 - Windows check, run on the merged commit:
 
   ```text
@@ -41,11 +43,16 @@ through pull request #7.
 
 ## Deposit files
 
-| File | Size (bytes) | SHA-256 |
-| --- | --- | --- |
-| `corpus.jsonl` | 49,075,578 | `88e72a4b53ab7010b4d428aa5c81633b67c982d0b163ad0537382ddc9c47bad2` |
-| `corpus.txt` | 40,708,892 | `9e3f7763efc77366a2a1c29f41e99055eb7c1aa4fcc56b5653a68c73154b1f34` |
-| `DATASET.md` | 9,696 | `4cfb69d44a2c5435759ad6e807e6b4d6b198dde0ad6bbd1ee975be7a0ae5428f` |
+These are the files archived on Zenodo. `DATASET.md` is the copy at tag
+`v0.1.0`, which was hashed before upload; check a downloaded copy against
+this table, not against the current repository file. Zenodo lists MD5
+checksums, so the table gives both.
+
+| File | Size (bytes) | SHA-256 | MD5 |
+| --- | --- | --- | --- |
+| `corpus.jsonl` | 49,075,578 | `88e72a4b53ab7010b4d428aa5c81633b67c982d0b163ad0537382ddc9c47bad2` | `70a14f77d7d1942b9454702395f37178` |
+| `corpus.txt` | 40,708,892 | `9e3f7763efc77366a2a1c29f41e99055eb7c1aa4fcc56b5653a68c73154b1f34` | `407aed541ac315a47a8c66fabf132514` |
+| `DATASET.md` | 9,696 | `4cfb69d44a2c5435759ad6e807e6b4d6b198dde0ad6bbd1ee975be7a0ae5428f` | `c1e13b5d9204e5ae17104ec6dd95adaa` |
 
 The `DATASET.md` digest is for the file with LF line endings, as committed.
 A Windows checkout with `core.autocrlf` gives CRLF and a different digest;
@@ -324,9 +331,14 @@ through the `thm` label prefix of the `theorem` tcolorbox environment.
    decision, ideally with your institution's guidance, before that dataset
    exists. It does not affect this corpus.
 
-## Checklist
+## Checklist (completed)
 
-Run these in PowerShell from `C:\Users\babat\code\CipherRescue`.
+Steps 1 to 5 and 7 were completed on 12 December 2026 (see Release
+record), and step 8 is the follow-up that records the DOI. Step 6, the
+optional software record, was not done: the repository has no GitHub
+release. The list is kept as a record. Do not repeat the upload: a second
+one would create a second Zenodo record with a different DOI. A later
+corpus release should use "New version" on the existing Zenodo record.
 
 1. Fetch the branch from the bundle you downloaded:
 
