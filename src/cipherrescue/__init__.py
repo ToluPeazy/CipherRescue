@@ -16,6 +16,6 @@ References:
     Babatunde, England & Sadeghimanesh (2026). arXiv:2601.14424.
 """
 
-__version__ = "0.1.0.dev0"
+__version__ = "0.1.0"
 __author__ = "Abiola Tolulope Babatunde"
-__license__ = "GPL-3.0"
+__license__ = "Apache-2.0"

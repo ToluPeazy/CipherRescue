@@ -42,7 +42,7 @@ expertise and vendor-specific tooling.
 | Component | Status |
 |-----------|--------|
 | **SCPR diagnostic engine**: LP relaxation and exact ILP (SciPy `linprog`, HiGHS), with Beasley structural reduction | Implemented and tested |
-| **Stream 1 synthetic instance generator**: synthetic device profiles with known ground-truth failure modes | Implemented and tested; benchmark runs not yet done |
+| **Stream 1 synthetic instance generator**: abstract SCPR instances with planted ground-truth failure modes | Implemented and tested. Corpus v0.1.0 (13,500 instances) prepared for deposit; see [DATASET.md](docs/stream1/DATASET.md). No benchmark results published |
 | **Safety layer**: single-use, time-bound backup tokens; backup re-hashed at write time; ddrescue backups accepted only when the mapfile shows every byte recovered | Implemented and tested |
 | **Audit log**: hash-chained, HMAC-keyed with an HKDF subkey | In memory only; persistent storage and DFXML export planned |
 | **Credential handling**: mlock-backed buffers, session keys zeroed on abort | Implemented and tested |
@@ -188,6 +188,13 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 See [LICENSE](LICENSE) for full license text.
+
+The Stream 1 corpus data files (`corpus.jsonl` and `corpus.txt`) are licensed
+separately under the Creative Commons Attribution 4.0 International licence
+(CC BY 4.0, https://creativecommons.org/licenses/by/4.0/), with no additional
+terms. They are synthetic and are not the planned community SCPR Benchmark
+Dataset that the specification licenses separately. See
+[DATASET.md](docs/stream1/DATASET.md).
 
 ---
 

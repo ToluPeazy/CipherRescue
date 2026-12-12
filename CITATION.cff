@@ -6,8 +6,8 @@ authors:
     orcid: https://orcid.org/0000-0001-7186-1092
     affiliation: Coventry University
 title: "CipherRescue: SCPR-Based Cryptographic Storage Failure Diagnosis System"
-version: 1.0.0
-date-released: 2026-03-11
+version: 0.1.0
+date-released: 2026-12-12
 url: "https://github.com/ToluPeazy/CipherRescue"
 repository-code: "https://github.com/ToluPeazy/CipherRescue"
 license: Apache-2.0
@@ -40,7 +40,7 @@ references:
       Theories by Solving a Set Covering Problem with Reasons"
     journal: "Discrete Optimization"
     year: 2025
-    note: "Submitted"
+    notes: "Submitted"
     url: "https://arxiv.org/abs/2601.14424"
   - type: data
     authors:
@@ -52,5 +52,20 @@ references:
         given-names: AmirHosein
     title: "SCPR Instance Dataset from SMT-LIB Benchmarks"
     year: 2025
-    repository: "Zenodo"
+    publisher:
+      name: Zenodo
     doi: "10.5281/zenodo.15326494"
+  - type: data
+    authors:
+      - family-names: Babatunde
+        given-names: Abiola Tolulope
+        orcid: https://orcid.org/0000-0001-7186-1092
+        affiliation: Coventry University
+    title: "CipherRescue Stream 1 Synthetic SCPR Corpus"
+    version: 0.1.0
+    year: 2026
+    url: "https://github.com/ToluPeazy/CipherRescue"
+    repository-code: "https://github.com/ToluPeazy/CipherRescue"
+    license: CC-BY-4.0
+    notes: "13,500 synthetic set covering problem with reasons instances
+      with planted ground truth, generator version 2. DOI assigned on deposit."

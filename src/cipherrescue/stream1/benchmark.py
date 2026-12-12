@@ -35,8 +35,12 @@ _TOL = 1e-9
 _SLACK = 2e-9
 _MAX_INT = 2**53
 _EXACT_PHASES = ("reduction", "ilp")
+_PHASES = (*_EXACT_PHASES, "ilp_approx", "greedy")
 _COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _COUNTS = ("c1", "c2_review", "c3", "certified")
+# Run manifest and results format. The corpus record format is separate:
+# serialization.SCHEMA_VERSION stays 1 because the corpus bytes are unchanged.
+MANIFEST_SCHEMA_VERSION = 2
 _NUMBERS = ("delta", "objective", "lp_lower_bound", "planted_cost", "wall_seconds")
 _NULLABLE = ("delta", "objective", "lp_lower_bound")
 _ROW_KEYS = {
@@ -47,11 +51,20 @@ _ROW_KEYS = {
     "c3_classification",
     "phase",
     "selected",
+    "planted_overlap",
     *_COUNTS,
     *_NUMBERS,
 }
-_ALTERNATIVE = "equal or cheaper alternative explanation"
+_CHEAPER = "cheaper_alternative"
+_EQUAL = "equal_cost_alternative"
 _ERROR = "solver or engine error"
+_LABELS = {_CHEAPER: "c3_cheaper", _EQUAL: "c3_equal_cost", _ERROR: "c3_error"}
+# Results store objectives to nine places, which moves them by at most 5e-10,
+# so resume can only bound what evaluate saw. A stored objective within
+# _CLEARLY_EQUAL of the recomputed cost matched it within _TOL before
+# rounding. One further than _ROUNDED_TOL did not.
+_CLEARLY_EQUAL = _TOL - 6e-10
+_ROUNDED_TOL = _TOL + 5e-10
 
 
 def evaluate(
@@ -62,6 +75,8 @@ def evaluate(
     An exact phase can certify the integer optimum with a positive gap.
     An approximate phase never certifies it, even with a tight bound.
     A feasible plant witnesses an error if the claimed optimum costs more.
+    A valid alternative is cheaper only if the cover's own cost, which resume
+    recomputes exactly, falls below the plant's by more than the tolerance.
     """
     instance = solution.instance
     selected = solution.optimal_reasons
@@ -92,7 +107,10 @@ def evaluate(
     c3 = selected == ground_truth
     classification = None
     if not c3:
-        classification = _ALTERNATIVE if valid else _ERROR
+        classification = _ERROR
+        if valid:
+            cheaper = cost < planted_cost - _TOL
+            classification = _CHEAPER if cheaper else _EQUAL
     return {
         "c1": c1,
         "delta": delta,
@@ -105,6 +123,7 @@ def evaluate(
         "lp_lower_bound": bound,
         "planted_cost": planted_cost,
         "selected": sorted(r.name for r in selected),
+        "planted_overlap": len(selected & ground_truth),
     }
 
 
@@ -148,7 +167,7 @@ def _manifest(
         raise ValueError("Expected a full lowercase Git commit matching the checkout")
     cells = canonical_json([asdict(cell) for cell in grid], precision=6)
     return {
-        "schema_version": 1,
+        "schema_version": MANIFEST_SCHEMA_VERSION,
         "generator_version": GENERATOR_VERSION,
         "package_version": __version__,
         "git_commit": revision or git_commit,
@@ -195,9 +214,12 @@ def _check_saved(row: dict[str, object], sample: Sample) -> None:
     classification = row["c3_classification"]
     if not (
         all(isinstance(row[key], bool) for key in _COUNTS)
-        and all(type(row[key]) is int for key in ("index", "derived_seed"))
-        and isinstance(row["phase"], str)
-        and classification in (None, _ALTERNATIVE, _ERROR)
+        and all(
+            type(row[key]) is int
+            for key in ("index", "derived_seed", "planted_overlap")
+        )
+        and row["phase"] in _PHASES
+        and classification in (None, *_LABELS)
         and isinstance(selected, list)
         and all(isinstance(name, str) for name in selected)
         and selected == sorted(set(selected))
@@ -214,16 +236,34 @@ def _check_saved(row: dict[str, object], sample: Sample) -> None:
         for signal in pair.covering_set
     }
     c1 = instance.universe <= covered
-    c3 = names == {reason.name for reason in sample.ground_truth}
+    truth = {reason.name for reason in sample.ground_truth}
+    c3 = names == truth
     expected = math.fsum(instance.costs[r] for r in sample.ground_truth)
     cost = math.fsum(instance.costs[r] for r in instance.reasons if r.name in names)
     if (
         row["c1"] is not c1
         or row["c3"] is not c3
         or (classification is None) is not c3
+        or row["planted_overlap"] != len(names & truth)
         or (
-            classification == _ALTERNATIVE
-            and (not c1 or objective is None or cost > expected + _TOL)
+            classification in (_CHEAPER, _EQUAL)
+            and (
+                not c1
+                or objective is None
+                or cost > expected + _TOL
+                or abs(objective - cost) > _ROUNDED_TOL
+            )
+        )
+        or (
+            classification in (_CHEAPER, _EQUAL)
+            and (classification == _CHEAPER) is not (cost < expected - _TOL)
+        )
+        or (
+            classification == _ERROR
+            and c1
+            and cost <= expected + _TOL
+            and objective is not None
+            and abs(objective - cost) <= _CLEARLY_EQUAL
         )
         or abs(planted - expected) > _TOL
         or (objective is not None and abs(objective - cost) > _SLACK)
@@ -233,6 +273,12 @@ def _check_saved(row: dict[str, object], sample: Sample) -> None:
         raise ValueError("Invalid certification of a non-exact solver phase")
     if row["certified"] and not (c1 and classification != _ERROR):
         raise ValueError("Invalid certification of a non-covering or wrong answer")
+    if (
+        row["certified"]
+        and objective is not None
+        and (cost > expected + _TOL or abs(objective - cost) > _ROUNDED_TOL)
+    ):
+        raise ValueError("Invalid certification of an answer evaluate rejects")
     if row["certified"] and any(row[key] is None for key in _NULLABLE):
         raise ValueError("Invalid certification without a finite cost and bound")
     if objective is None or bound is None:
@@ -275,6 +321,9 @@ def _result(
     start = perf_counter()
     solution = solver.solve(sample.instance)
     elapsed = perf_counter() - start
+    # Resume refuses a phase outside _PHASES, so never journal one.
+    if solution.solver_phase not in _PHASES:
+        raise ValueError("Unknown solver phase in result")
     row = {
         **identity,
         **evaluate(solution, sample.ground_truth),
@@ -322,17 +371,24 @@ def run(
                 "count",
                 *(key + "_count" for key in _COUNTS),
                 "certified_rate",
+                *(f"phase_{phase}_count" for phase in _PHASES),
+                *(name + "_count" for name in _LABELS.values()),
             ]
         )
         for i, cell in enumerate(grid):
             cell_id = f"C{i:04d}"
             counts = dict.fromkeys(_COUNTS, 0)
+            phases = dict.fromkeys(_PHASES, 0)
+            labels = dict.fromkeys(_LABELS, 0)
             for sample in generate_cell(cell):
                 corpus.write(dumps_json(sample) + "\n")
                 archive.write(dumps_text(sample))
                 row = _result(journal, solver, cell_id, sample)
                 for key in counts:
                     counts[key] += int(row[key] is True)
+                phases[str(row["phase"])] += 1
+                if row["c3_classification"] is not None:
+                    labels[str(row["c3_classification"])] += 1
             coordinates = {**asdict(cell), "density": f"{cell.density:.6f}"}
             writer.writerow(
                 [
@@ -341,6 +397,8 @@ def run(
                     cell.instances,
                     *counts.values(),
                     f"{counts['certified'] / cell.instances:.9f}",
+                    *phases.values(),
+                    *labels.values(),
                 ]
             )
         if read_result(journal) is not None:

@@ -265,9 +265,9 @@ check. Flattening an AND into alternatives would accept incomplete diagnoses.
 
 **C2 (lines 1483–1486).** Record the signed difference
 `δ = returned objective − LP lower bound`. For an exact solution this is
-`z_ILP − z_LP`. The reverse subtraction on lines 604 and 1484 would give a
-non-positive value for a minimisation problem. This choice agrees with
-`SCPRSolution.duality_gap` and the upper-minus-lower convention on line 939.
+`z_ILP − z_LP`, the sign lines 604 and 1484 have used since edits E1 and E2.
+This choice agrees with `SCPRSolution.duality_gap` and the upper-minus-lower
+convention on line 939.
 LP strong duality on lines 590–595 equates the primal and dual *LP* optima.
 A feasible integer solution attaining that bound certifies tightness. A
 positive gap can coexist with an exact integer optimum and merits review. A
@@ -281,9 +281,14 @@ is a comparison with its candidate cost, never a proven integrality gap.
 
 **C3 (lines 1487–1489).** Measure exact set equality with the plant. A
 strict superset always costs more because every cost is positive. Classify
-a different valid cover whose cost is at most the planted cost within
-tolerance as an `equal or cheaper alternative explanation`. For any other
-disagreement record `solver or engine error`. In the adversarial family
+a different valid cover as `cheaper_alternative` when its cost is below the
+planted cost by more than 1e-9, and as `equal_cost_alternative` when the two
+are within 1e-9. The comparison uses the cover's cost recomputed from the
+instance, which a valid answer's objective matches within 1e-9, so resume
+can recheck the label exactly. For any other disagreement record
+`solver or engine error`. Each row also records `planted_overlap`, the number
+of planted reasons the returned cover shares with the plant, so a partial
+overlap is visible. In the adversarial family
 the plant is the unique optimum, so any disagreement there from an exact
 phase is an engine error. The planted cover itself
 witnesses that a more expensive answer cannot be optimal. For an uncertified
@@ -411,13 +416,21 @@ this, but it was never seen in grid samples. Such a row has a gap above
 | `corpus.jsonl`, `corpus.txt` | Same generated samples in the two archive formats |
 | `manifest.json` | `schema_version`, `generator_version`, `package_version`, `git_commit`, `python_version`, `scipy_version`, `highs_version`, `solver_options`, `platform`, `grid_hash`, `smoke`, `cells`, `instances` |
 | `.gitignore` | The single line `*`, so a run folder inside a checkout stays untracked |
-| `results.jsonl` | `cell_id`, `instance_id`, `index`, `derived_seed`, `wall_seconds`, `phase`, `selected`, `objective`, `lp_lower_bound`, `planted_cost`, `c1`, `delta`, `c2_review`, `certified`, `c3`, `c3_classification`, `row_hash` |
-| `summary.csv` | `cell_id`, cell fields, `count`, `c1_count`, `c2_review_count`, `c3_count`, `certified_count`, `certified_rate` |
+| `results.jsonl` | `cell_id`, `instance_id`, `index`, `derived_seed`, `wall_seconds`, `phase`, `selected`, `planted_overlap`, `objective`, `lp_lower_bound`, `planted_cost`, `c1`, `delta`, `c2_review`, `certified`, `c3`, `c3_classification`, `row_hash` |
+| `summary.csv` | `cell_id`, cell fields, `count`, `c1_count`, `c2_review_count`, `c3_count`, `certified_count`, `certified_rate`, `phase_reduction_count`, `phase_ilp_count`, `phase_ilp_approx_count`, `phase_greedy_count`, `c3_cheaper_count`, `c3_equal_cost_count`, `c3_error_count` |
 
-`c1`, `c2_review`, `certified` and `c3` are booleans. The C3 classification
-is null on agreement. Selected reasons are sorted IDs. The cell counts sum
-the corresponding flags, and the certified rate divides the certified count
-by the number of recorded instances in that cell.
+The manifest's `schema_version` is 2. It versions the manifest and results
+format and is separate from the corpus record schema, which stays 1. Version
+1 run folders, written before `solver_options`, `planted_overlap` and the
+split C3 labels, cannot be resumed: resume stops and asks for a fresh run
+folder. `c1`, `c2_review`, `certified` and `c3` are booleans. The C3
+classification is null on agreement and otherwise one of
+`cheaper_alternative`, `equal_cost_alternative` or `solver or engine error`.
+`planted_overlap` is an integer. Selected reasons are sorted IDs. The cell
+counts sum the corresponding flags, phases and classifications, and the
+certified rate divides the certified count by the number of recorded
+instances in that cell. The phase counts add up to `count`, and the three
+classification counts add up to `count` minus `c3_count`.
 
 The grid hash is SHA-256 in hexadecimal over the ordered grid tuple
 represented as a compact JSON array of cell objects with sorted keys, six
@@ -440,9 +453,20 @@ and regenerates the deterministic archives and summary. A complete row does
 not require another solve. Each kept row must match the regenerated instance:
 exact keys and JSON types, selected IDs drawn from the instance, C1 and C3
 recomputed with AND semantics, the planted cost, and the implications between
-the flags. A row labelled an equal or cheaper alternative must be a cover
-with a finite cost no higher than the plant's. A row that fails is refused
-with an error rather than repaired.
+the flags. Results store objectives to nine places, which moves them by at most
+5e-10, so resume applies evaluate's 1e-9 objective test with that margin. A
+row labelled an alternative, or certified, must be a cover no dearer than
+the plant whose stored objective is within 1.5e-9 of its cost. An
+alternative's label must match that cost: cheaper only below the planted
+cost by more than 1e-9, equal otherwise. A row labelled an engine error is
+refused when it is a cover no dearer than the plant whose stored objective
+matches its cost within 4e-10, because evaluate would have labelled it an
+alternative. Between 4e-10 and 1.5e-9 either label is accepted, since the
+rounding hides which one evaluate gave. `planted_overlap` must equal the
+recomputed overlap, and `phase` must be one of the engine's four phases. A
+solve that reports any other phase stops the run before its row is
+written, so the run can still be resumed.
+A row that fails is refused with an error rather than repaired.
 The solver's own outputs, its phase, LP bound and wall time, cannot be
 recomputed without solving again. A deliberate edit to them that keeps the
 row consistent is accepted, for example relabelling a `greedy` row as
@@ -459,19 +483,17 @@ files; `results.jsonl` follows the umask.
 ## Departures from the specification
 
 The implementation departs from the specification in the places below. Each
-is deliberate. [SPEC_EDITS.md](SPEC_EDITS.md) proposes exact wording for the
-specification where a change there is needed. The `.tex` source is unchanged.
+is deliberate. Edits E1 to E8 in [SPEC_EDITS.md](SPEC_EDITS.md), applied in
+`4e054f9`, resolved five of the eleven earlier departures: the sign of δ,
+the certificate argument with a positive gap, "the known optimum" and C3,
+the definition of density, and base-mode ground truth. The optional edits E9
+and E10 were not applied.
 
 | Spec lines | Specification | Implementation | Reason |
 | --- | --- | --- | --- |
-| 604, 1484 | δ = z_LP − z_ILP | δ = objective − LP bound, nonnegative for an exact answer | The stated sign is never positive for a minimisation problem. Lines 678 and 939 already use UB − LB. |
-| 1484–1486 | δ = 0 certifies optimality, "by strong duality". δ > 0 is flagged | `certified` means an exact phase, a valid cover, the correct cost, no dearer than the plant, a nonnegative bound and δ ≥ −1e-9. δ > 0 sets `c2_review` but does not remove certification | An ILP solved to optimality is optimal whatever the LP bound. The relaxation bound, not strong duality, is what certifies a zero gap. The spec-C2 count (δ within 1e-9 of 0) can be derived from `delta`. |
 | 1484–1486 | An exact ILP | HiGHS with a relative MIP gap of 0 | Absolute gap and feasibility tolerance stay at 1e-6, so an exact phase can be one cost unit above the optimum. Such rows are flagged for review. |
-| 1476, 1487–1489 | Solution checked against "the known optimum". C3 requires agreement | The plant is a feasible cost witness. C3 is exact set equality, and disagreements are classified as an equal-or-cheaper alternative or an error | Under uniform and Gaussian costs the plant need not be optimal. Under adversarial costs it is the unique optimum by construction. |
 | 1473–1476, 1529–1530 | Device profiles from the taxonomy and a knowledge-base prior | Abstract numbered signals and structural instances. No physical distributions or likelihoods | The sweep tests the solver on structure. The curated `generate_fde_corpus` remains the domain set. |
 | 487–500, 571–578 | SCPR definition and P-ILP without conjunctive reason sets | Covering pairs (A_i, R_i) with AND semantics, linearised in the ILP and LP | The engine's (U, R, E) model. C1 checks every factor of an AND. |
-| 1508 | "Entailment density" 0.1–0.6, undefined | D = (I − n) / (n(r − 1)) over distinct incidences | Raw density cannot reach 0.1 at r = 7. Not comparable across r (see Density and construction). |
-| 1510 | 1, 2 or 3 concurrent ground-truth modes | 1, 2 or 3 distinct base modes F01–F07 | A composite label names several base modes, so planting one would blur k. |
 | 1695–1696, 607 | Adversarial costs maximise greedy's ratio. Figure shows δ = 0.72 | Greedy traps in every cell. Odd-cycle gadget (δ ≥ 0.1) only in 118 of 225 adversarial cells, never for k = 1. Dense cells add a larger LP gap from the AND relaxation | Traps take priority where one block cannot carry both. The 0.72 figure is illustrative and is not produced by the corpus. |
 | 1835–1846, 1815–1819 | Reason-per-line text schema and an optional Python-specific export | Versioned JSON Lines and a pair-per-line text grammar. No pickle | The reason-per-line schema cannot hold an AND. Executable deserialisation is excluded on security grounds. |
 | 1785–1826 | Public generator, web service and custom costs | Local library and CLI only | Separate later work. |

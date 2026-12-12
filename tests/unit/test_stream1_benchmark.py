@@ -10,7 +10,7 @@ import os
 import platform
 import re
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,12 +32,18 @@ from cipherrescue.scpr.types import (
 )
 from cipherrescue.stream1 import _run_files, benchmark
 from cipherrescue.stream1.grid import SMOKE_GRID
-from cipherrescue.stream1.parametric import GENERATOR_VERSION, generate_cell
+from cipherrescue.stream1.parametric import (
+    GENERATOR_VERSION,
+    Cell,
+    Sample,
+    generate_cell,
+)
 from cipherrescue.stream1.serialization import canonical_json, loads_json, loads_text
 
 _A, _B, _C = Reason("A"), Reason("B"), Reason("C")
 _TRUTH = frozenset({_A, _B})
-_ALTERNATIVE = "equal or cheaper alternative explanation"
+_CHEAPER = "cheaper_alternative"
+_EQUAL = "equal_cost_alternative"
 _ERROR = "solver or engine error"
 
 
@@ -129,13 +135,14 @@ def test_c2_bound_anomalies_and_roundoff(
     assert checks["c2_review"] is review
 
 
-@pytest.mark.parametrize("cost", [1.99, 2.0])
-def test_c3_valid_cheaper_or_equal_explanation(cost: float) -> None:
+@pytest.mark.parametrize(("cost", "label"), [(1.99, _CHEAPER), (2.0, _EQUAL)])
+def test_c3_valid_cheaper_or_equal_explanation(cost: float, label: str) -> None:
     solution = _answer(frozenset({_C}), alternative_cost=cost)
     checks = benchmark.evaluate(solution, _TRUTH)
     assert checks["c1"] is True
     assert checks["c3"] is False
-    assert checks["c3_classification"] == _ALTERNATIVE
+    assert checks["c3_classification"] == label
+    assert checks["planted_overlap"] == 0
     assert checks["certified"] is True
     assert checks["planted_cost"] == 2.0
     assert checks["objective"] == cost
@@ -203,7 +210,7 @@ def test_cli_manifest_archives_and_certified_denominator(
         "cells",
         "instances",
     }
-    assert manifest["schema_version"] == 1
+    assert manifest["schema_version"] == 2
     assert manifest["generator_version"] == GENERATOR_VERSION
     assert manifest["package_version"] == __version__
     assert manifest["python_version"] == platform.python_version()
@@ -395,6 +402,37 @@ def test_restart_refuses_a_link_named_like_a_staged_file(
     assert len(solves) == 6
 
 
+def test_run_writes_the_published_corpus_under_manifest_schema_2(
+    tmp_path: Path, solves: list[SCPRInstance]
+) -> None:
+    benchmark.run(tmp_path, smoke=True)
+    manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["schema_version"] == 2
+    digests = [
+        hashlib.sha256((tmp_path / name).read_bytes()).hexdigest()
+        for name in ("corpus.jsonl", "corpus.txt")
+    ]
+    assert digests == [
+        "6f50abef5335914429a2717df946a5c97c6df66cd3c1f7a6410b5bc83ea616da",
+        "46640d6517aa9fbc7b8548c6f72779c396366aab691bdb38aca854f479c57030",
+    ]
+
+
+def test_resume_refuses_a_version_1_run_folder(
+    tmp_path: Path, solves: list[SCPRInstance]
+) -> None:
+    benchmark.run(tmp_path, smoke=True)
+    manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    manifest.pop("solver_options")
+    old = (canonical_json({**manifest, "schema_version": 1}) + "\n").encode()
+    (tmp_path / "manifest.json").write_bytes(old)
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    with pytest.raises(ValueError, match="manifest schema 1.*fresh run folder"):
+        benchmark.run(tmp_path, smoke=True, resume=True)
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
+    assert len(solves) == 6
+
+
 def test_resume_refuses_a_run_made_with_other_solver_options(
     tmp_path: Path, solves: list[SCPRInstance], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -436,9 +474,16 @@ def test_reject_incompatible_or_corrupt_checkpoint(
     assert len(solves) == 6
 
 
-@pytest.mark.parametrize("phase", ["greedy", "ilp_approx", "unknown"])
+@pytest.mark.parametrize(
+    ("phase", "message"),
+    [
+        ("greedy", "certification"),
+        ("ilp_approx", "certification"),
+        ("unknown", "wrong type"),
+    ],
+)
 def test_resume_cannot_certify_a_fallback_even_with_a_valid_checksum(
-    tmp_path: Path, solves: list[SCPRInstance], phase: str
+    tmp_path: Path, solves: list[SCPRInstance], phase: str, message: str
 ) -> None:
     benchmark.run(tmp_path, smoke=True)
     first = _rows(tmp_path)[0]
@@ -447,7 +492,7 @@ def test_resume_cannot_certify_a_fallback_even_with_a_valid_checksum(
     first["phase"] = phase
     first["row_hash"] = hashlib.sha256(canonical_json(first).encode()).hexdigest()
     (tmp_path / "results.jsonl").write_bytes((canonical_json(first) + "\n").encode())
-    with pytest.raises(ValueError, match="certification"):
+    with pytest.raises(ValueError, match=message):
         benchmark.run(tmp_path, smoke=True, resume=True)
     assert len(solves) == 6
 
@@ -460,7 +505,7 @@ def _certify_a_costlier_superset(row: dict[str, Any]) -> None:
     row["selected"] = sorted([*row["selected"], min(set(costs) - set(row["selected"]))])
     row["objective"] = math.fsum(costs[name] for name in row["selected"])
     row["delta"] = row["objective"] - row["lp_lower_bound"]
-    row.update(c3=False, c3_classification=_ALTERNATIVE, c2_review=True)
+    row.update(c3=False, c3_classification=_EQUAL, c2_review=True)
 
 
 def _offer_a_costlier_superset(row: dict[str, Any]) -> None:
@@ -506,7 +551,16 @@ def _rewrite_first_row(out: Path, edit: Callable[[dict[str, Any]], object]) -> b
         ),
         pytest.param(lambda row: row.update(c3=False), "regenerated", id="c3-flag"),
         pytest.param(
-            lambda row: row.update(c3_classification=_ALTERNATIVE),
+            lambda row: row.update(planted_overlap=row["planted_overlap"] - 1),
+            "regenerated",
+            id="overlap-count",
+        ),
+        pytest.param(
+            lambda row: row.update(planted_overlap=True), "type", id="bool-overlap"
+        ),
+        pytest.param(lambda row: row.update(phase="exact"), "type", id="phase-name"),
+        pytest.param(
+            lambda row: row.update(c3_classification=_CHEAPER),
             "regenerated",
             id="classified-match",
         ),
@@ -522,9 +576,10 @@ def _rewrite_first_row(out: Path, edit: Callable[[dict[str, Any]], object]) -> b
                 delta=-row["lp_lower_bound"],
                 c1=False,
                 c3=False,
-                c3_classification=_ALTERNATIVE,
+                c3_classification=_CHEAPER,
                 certified=False,
                 c2_review=True,
+                planted_overlap=0,
             ),
             "regenerated",
             id="alternative-non-cover",
@@ -537,6 +592,7 @@ def _rewrite_first_row(out: Path, edit: Callable[[dict[str, Any]], object]) -> b
                 c1=False,
                 c3=False,
                 c3_classification=_ERROR,
+                planted_overlap=0,
             ),
             "certification",
             id="certified-non-cover",
@@ -601,13 +657,26 @@ def test_resume_rejects_a_checksummed_row_its_instance_contradicts(
     assert len(solves) == 6
 
 
-@pytest.mark.parametrize(("finite", "accepted"), [(True, True), (False, False)])
-def test_saved_alternative_needs_a_finite_cost(finite: bool, accepted: bool) -> None:
-    """A cheaper alternative stands only with the finite cost evaluate compared."""
+@pytest.mark.parametrize(
+    ("label", "finite", "overlap", "accepted"),
+    [
+        pytest.param(_CHEAPER, True, 0, True, id="cheaper"),
+        pytest.param(_EQUAL, True, 0, False, id="cheaper-called-equal"),
+        pytest.param(_CHEAPER, False, 0, False, id="cheaper-without-cost"),
+        pytest.param(_ERROR, True, 0, False, id="valid-called-error"),
+        pytest.param(_ERROR, False, 0, True, id="error-without-cost"),
+        pytest.param(_CHEAPER, True, 1, False, id="overlap-off-by-one"),
+    ],
+)
+def test_saved_alternative_label_is_recomputed(
+    label: str, finite: bool, overlap: int, accepted: bool
+) -> None:
+    """Resume rederives the label from costs it can recompute exactly."""
     sample = next(generate_cell(SMOKE_GRID[0]))
     spare = min(
         set(sample.instance.reasons) - sample.ground_truth, key=lambda r: r.name
     )
+    # The plant becomes a strictly cheaper cover of a costlier planted set.
     costlier = replace(sample, ground_truth=sample.ground_truth | {spare})
     cost = math.fsum(sample.instance.costs[r] for r in sample.ground_truth)
     row: dict[str, object] = {
@@ -623,18 +692,68 @@ def test_saved_alternative_needs_a_finite_cost(finite: bool, accepted: bool) -> 
         "planted_cost": math.fsum(
             sample.instance.costs[r] for r in costlier.ground_truth
         ),
+        "planted_overlap": len(sample.ground_truth) + overlap,
         "wall_seconds": 0.0,
         "c1": True,
         "c2_review": True,
         "certified": False,
         "c3": False,
-        "c3_classification": _ALTERNATIVE,
+        "c3_classification": label,
     }
     if accepted:
         benchmark._check_saved(row, costlier)
     else:
         with pytest.raises(ValueError, match="regenerated"):
             benchmark._check_saved(row, costlier)
+
+
+@pytest.mark.parametrize(
+    ("certify", "offset", "accepted"),
+    [
+        # Nine-place rounding moves a stored objective by at most 5e-10, so
+        # 1.4e-9 may have been within 1e-9 of the cost when evaluated.
+        pytest.param(False, 1.4e-9, True, id="alternative-within-rounding"),
+        pytest.param(False, 1.6e-9, False, id="alternative-beyond-rounding"),
+        pytest.param(True, 1.4e-9, True, id="certified-within-rounding"),
+        pytest.param(True, 1.6e-9, False, id="certified-beyond-rounding"),
+    ],
+)
+def test_saved_objective_must_match_cost_as_evaluate_requires(
+    certify: bool, offset: float, accepted: bool
+) -> None:
+    """An alternative or certified row needs an objective evaluate accepted."""
+    sample = next(generate_cell(SMOKE_GRID[0]))
+    spare = min(
+        set(sample.instance.reasons) - sample.ground_truth, key=lambda r: r.name
+    )
+    costlier = replace(sample, ground_truth=sample.ground_truth | {spare})
+    truth = costlier if not certify else sample
+    cost = math.fsum(sample.instance.costs[r] for r in sample.ground_truth)
+    objective = cost + offset
+    row: dict[str, object] = {
+        "cell_id": "C0000",
+        "instance_id": "C0000-0000",
+        "index": 0,
+        "derived_seed": sample.derived_seed,
+        "phase": "ilp",
+        "selected": sorted(r.name for r in sample.ground_truth),
+        "objective": objective,
+        "lp_lower_bound": objective if certify else None,
+        "delta": 0.0 if certify else None,
+        "planted_cost": math.fsum(sample.instance.costs[r] for r in truth.ground_truth),
+        "planted_overlap": len(sample.ground_truth),
+        "wall_seconds": 0.0,
+        "c1": True,
+        "c2_review": not certify,
+        "certified": certify,
+        "c3": certify,
+        "c3_classification": None if certify else _CHEAPER,
+    }
+    if accepted:
+        benchmark._check_saved(row, truth)
+    else:
+        with pytest.raises(ValueError, match="regenerated|evaluate rejects"):
+            benchmark._check_saved(row, truth)
 
 
 @pytest.mark.parametrize(
@@ -718,6 +837,122 @@ def test_non_finite_solver_value_is_recorded_for_review(
             assert int(group["c1_count"]) == int(group["c3_count"]) == 2
 
 
+def _padded(phase: str | None = None) -> Callable[..., SCPRSolution]:
+    """Return each answer plus one spare reason at its true, higher cost."""
+    solve = SCPRSolver.solve
+
+    def padded(self: SCPRSolver, instance: SCPRInstance) -> SCPRSolution:
+        solution = solve(self, instance)
+        spare = min(instance.reasons - solution.optimal_reasons, key=lambda r: r.name)
+        chosen = solution.optimal_reasons | {spare}
+        return replace(
+            solution,
+            optimal_reasons=chosen,
+            objective_value=math.fsum(instance.costs[r] for r in chosen),
+            solver_phase=phase or solution.solver_phase,
+        )
+
+    return padded
+
+
+def test_summary_counts_phases_and_c3_classes(
+    tmp_path: Path, solves: list[SCPRInstance], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(SCPRSolver, "solve", _padded())
+    benchmark.run(tmp_path, smoke=True)
+    with (tmp_path / "summary.csv").open(encoding="utf-8", newline="") as stream:
+        groups = list(csv.DictReader(stream))
+    assert len(groups) == 3
+    totals = dict.fromkeys(benchmark._PHASES, 0)
+    for group in groups:
+        count = int(group["count"])
+        for phase in totals:
+            totals[phase] += int(group[f"phase_{phase}_count"])
+        assert sum(int(group[f"phase_{p}_count"]) for p in totals) == count
+        assert int(group["c3_error_count"]) == count
+        assert int(group["c3_cheaper_count"]) == int(group["c3_equal_cost_count"]) == 0
+        assert int(group["c3_count"]) == int(group["certified_count"]) == 0
+        assert int(group["c2_review_count"]) == count
+    # The fixture cycles ilp, greedy, reduction and ilp_approx over six samples.
+    assert totals == {"reduction": 1, "ilp": 2, "ilp_approx": 1, "greedy": 2}
+    for row in _rows(tmp_path):
+        selected = row["selected"]
+        assert isinstance(selected, list)
+        assert row["planted_overlap"] == len(selected) - 1
+    benchmark.run(tmp_path, smoke=True, resume=True)
+    assert len(solves) == 6
+
+
+def test_summary_counts_each_c3_class_per_cell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each sample is replanted so one answer per class is exactly known.
+
+    The plant becomes plant + {x}, and a second spare reason y is given the
+    cost of x. The answers cycle through the new plant (C3), the original
+    plant (strictly cheaper), plant + {y} (equal cost) and plant + {x, y}
+    (costlier, so an error).
+    """
+    real = benchmark.generate_cell
+    answers: list[tuple[SCPRInstance, frozenset[Reason]]] = []
+    calls: list[SCPRInstance] = []
+    labels = (None, _CHEAPER, _EQUAL, _ERROR)
+
+    def replanted(cell: Cell) -> Iterator[Sample]:
+        for sample in real(cell):
+            instance = sample.instance
+            x, y = sorted(instance.reasons - sample.ground_truth, key=lambda r: r.name)[
+                :2
+            ]
+            costs = {**instance.costs, y: instance.costs[x]}
+            instance = replace(instance, costs=costs)
+            plant = sample.ground_truth
+            choice = (plant | {x}, plant, plant | {y}, plant | {x, y})[len(answers) % 4]
+            answers.append((instance, choice))
+            yield replace(sample, instance=instance, ground_truth=plant | {x})
+
+    def solve(self: SCPRSolver, instance: SCPRInstance) -> SCPRSolution:
+        calls.append(instance)
+        chosen = next(answer for known, answer in answers if known == instance)
+        cost = math.fsum(instance.costs[r] for r in chosen)
+        return SCPRSolution(instance, chosen, cost, cost, {}, frozenset(), "ilp")
+
+    monkeypatch.setattr(benchmark, "generate_cell", replanted)
+    monkeypatch.setattr(SCPRSolver, "solve", solve)
+    benchmark.run(tmp_path, smoke=True)
+    rows = _rows(tmp_path)
+    assert [row["c3_classification"] for row in rows] == [
+        labels[i % 4] for i in range(6)
+    ]
+    with (tmp_path / "summary.csv").open(encoding="utf-8", newline="") as stream:
+        groups = list(csv.DictReader(stream))
+    for group in groups:
+        mine = [row for row in rows if row["cell_id"] == group["cell_id"]]
+        for label, column in benchmark._LABELS.items():
+            found = sum(row["c3_classification"] == label for row in mine)
+            assert int(group[column + "_count"]) == found
+        assert int(group["c3_count"]) == sum(row["c3"] is True for row in mine)
+    columns = ("c3_count", "c3_cheaper_count", "c3_equal_cost_count", "c3_error_count")
+    totals = [sum(int(group[column]) for group in groups) for column in columns]
+    assert totals == [2, 2, 1, 1]
+    benchmark.run(tmp_path, smoke=True, resume=True)
+    assert len(calls) == 6
+
+
+def test_unknown_solver_phase_stops_the_run(
+    tmp_path: Path, solves: list[SCPRInstance], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    known, unknown = _padded(), _padded("experimental")
+    monkeypatch.setattr(SCPRSolver, "solve", unknown)
+    with pytest.raises(ValueError, match="Unknown solver phase"):
+        benchmark.run(tmp_path, smoke=True)
+    # Nothing was journalled, so the run resumes once the phase is known.
+    assert (tmp_path / "results.jsonl").read_bytes() == b""
+    monkeypatch.setattr(SCPRSolver, "solve", known)
+    benchmark.run(tmp_path, smoke=True, resume=True)
+    assert len(_rows(tmp_path)) == 6
+
+
 def test_overwrite_is_explicit_and_only_replaces_managed_files(
     tmp_path: Path, solves: list[SCPRInstance]
 ) -> None:
@@ -757,7 +992,7 @@ def test_overwrite_refuses_a_folder_that_is_not_a_stream1_run(
         "not JSON": b"{unfinished",
         "foreign": b'{"tool": "other", "version": 3}\n',
         "list": b"[]\n",
-        "other schema": canonical_json({**ours, "schema_version": 2}).encode(),
+        "other schema": canonical_json({**ours, "schema_version": 1}).encode(),
         "oversized": b"{" + b" " * 16_384 + b"}",
     }[manifest]
     if content is not None:

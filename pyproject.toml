@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cipherrescue"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Bootable FDE recovery framework with LP-optimal SCPR diagnostic engine"
 readme = "README.md"
 license = { file = "LICENSE" }

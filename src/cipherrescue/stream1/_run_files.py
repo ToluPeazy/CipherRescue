@@ -52,16 +52,21 @@ def _stale(out: Path) -> list[Path]:
     return paths
 
 
-def _is_run(path: Path, manifest: dict[str, object]) -> bool:
-    """Recognise a manifest with exactly the keys and schema this code writes."""
+def _load(path: Path) -> object:
+    """Parse a small JSON manifest, or return None if it cannot be read."""
     try:
         with path.open("rb") as stream:
             data = stream.read(_MAX_ROW + 1)
         if len(data) > _MAX_ROW:
-            return False
-        found = json.loads(data)
+            return None
+        return json.loads(data)
     except (OSError, ValueError, RecursionError):
-        return False
+        return None
+
+
+def _is_run(path: Path, manifest: dict[str, object]) -> bool:
+    """Recognise a manifest with exactly the keys and schema this code writes."""
+    found = _load(path)
     schema = manifest["schema_version"]
     return (
         isinstance(found, dict)
@@ -100,6 +105,14 @@ def prepare(
     path = out / "manifest.json"
     expected = canonical_json(manifest) + "\n"
     if resume:
+        found = _load(path)
+        old = found.get("schema_version") if isinstance(found, dict) else None
+        if type(old) is int and old != manifest["schema_version"]:
+            raise ValueError(
+                f"The run folder has manifest schema {old}, but this release "
+                f"writes {manifest['schema_version']}. Start a fresh run folder; "
+                "resume does not migrate older runs"
+            )
         if not path.exists() or path.stat().st_size != len(expected):
             raise ValueError("Missing or incompatible run manifest")
         if path.read_bytes() != expected.encode():

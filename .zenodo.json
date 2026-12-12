@@ -1,0 +1,24 @@
+{
+  "title": "CipherRescue: SCPR-Based Cryptographic Storage Failure Diagnosis System",
+  "version": "0.1.0",
+  "publication_date": "2026-12-12",
+  "upload_type": "software",
+  "description": "<p>CipherRescue diagnoses failures of encrypted storage by solving a set covering problem with reasons (SCPR). This release contains the Stream 1 generator and benchmark harness for a synthetic SCPR corpus of 13,500 instances with planted ground truth (generator version 2, master seed 42).</p><p>The code is released under the Apache License 2.0. The Stream 1 corpus data files (corpus.jsonl and corpus.txt) are released under the Creative Commons Attribution 4.0 International licence (CC BY 4.0) and are deposited as a separate data set; docs/stream1/DATASET.md describes them.</p>",
+  "creators": [
+    {
+      "name": "Babatunde, Abiola Tolulope",
+      "affiliation": "Coventry University",
+      "orcid": "0000-0001-7186-1092"
+    }
+  ],
+  "license": "Apache-2.0",
+  "keywords": [
+    "cryptography",
+    "storage systems",
+    "failure diagnosis",
+    "SCPR",
+    "set covering problem",
+    "optimization"
+  ],
+  "access_right": "open"
+}
