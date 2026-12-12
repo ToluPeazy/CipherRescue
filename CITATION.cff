@@ -7,7 +7,7 @@ authors:
     affiliation: Coventry University
 title: "CipherRescue: SCPR-Based Cryptographic Storage Failure Diagnosis System"
 version: 0.1.0
-date-released: 2026-12-11
+date-released: 2026-12-12
 url: "https://github.com/ToluPeazy/CipherRescue"
 repository-code: "https://github.com/ToluPeazy/CipherRescue"
 license: Apache-2.0
