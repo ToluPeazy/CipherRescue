@@ -67,5 +67,8 @@ references:
     url: "https://github.com/ToluPeazy/CipherRescue"
     repository-code: "https://github.com/ToluPeazy/CipherRescue"
     license: CC-BY-4.0
+    publisher:
+      name: Zenodo
+    doi: "10.5281/zenodo.25109889"
     notes: "13,500 synthetic set covering problem with reasons instances
-      with planted ground truth, generator version 2. DOI assigned on deposit."
+      with planted ground truth, generator version 2."

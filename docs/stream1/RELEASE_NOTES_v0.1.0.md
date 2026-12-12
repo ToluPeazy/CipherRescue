@@ -1,7 +1,31 @@
 # Release notes: CipherRescue 0.1.0, Stream 1 synthetic corpus
 
 Branch `release/stream1-v0.1.0`, from main at
-`76e7f2eedcb4eb9588b6de81d47ed9afc3dbff11`. Not pushed and not tagged.
+`76e7f2eedcb4eb9588b6de81d47ed9afc3dbff11`. The sections below were written
+before the merge and keep the branch's commit hashes, which GitHub retains
+through pull request #7.
+
+## Release record
+
+- Merged into main as `683040223b35cacd3b38cebec7ea12a2d2c02134` (pull
+  request #7, squash merge, 12 December 2026). CI passed on main: Lint and
+  Test on Python 3.11, 3.12 and 3.13.
+- Tag `v0.1.0` (annotated, tag object `7ecc52b`) points at that commit.
+- Corpus deposited on Zenodo: https://doi.org/10.5281/zenodo.25109889. The deposit holds
+  `corpus.jsonl`, `corpus.txt` and `DATASET.md` (SHA-256
+  `4cfb69d44a2c5435759ad6e807e6b4d6b198dde0ad6bbd1ee975be7a0ae5428f`).
+- Windows check, run on the merged commit:
+
+  ```text
+  Get-FileHash stream1-output/win-check/corpus.jsonl, stream1-output/win-check/corpus.txt -Algorithm SHA256
+  SHA256  88E72A4B53AB7010B4D428AA5C81633B67C982D0B163AD0537382DDC9C47BAD2  ...corpus.jsonl
+  SHA256  9E3F7763EFC77366A2A1C29F41E99055EB7C1AA4FCC56B5653A68C73154B1F34  ...corpus.txt
+  Get-FileHash docs\stream1\DATASET.md -Algorithm SHA256
+  SHA256  4CFB69D44A2C5435759AD6E807E6B4D6B198DDE0AD6BBD1EE975BE7A0AE5428F  ...DATASET.md
+  ```
+
+  Both corpus digests match Linux. The Python version of that run was not
+  recorded.
 
 ## What the release contains
 
@@ -266,9 +290,8 @@ through the `thm` label prefix of the `theorem` tcolorbox environment.
 ## Not verified
 
 - The specification was not compiled, because pdflatex is not installed.
-- Corpus digests on Windows and macOS. The Windows check is the first step
-  below.
-- GitHub Actions on this branch. It has not been pushed.
+- Corpus digests on macOS. Windows matched after the merge (see Release
+  record).
 - Zenodo's handling of `.zenodo.json`. The schema check above used the
   legacy schema file, not the live service.
 - The deposit folder `stream1-output/release-v0.1.0/` is produced after
