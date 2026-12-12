@@ -189,6 +189,11 @@ limitations under the License.
 
 See [LICENSE](LICENSE) for full license text.
 
+The Stream 1 corpus data files (`corpus.jsonl` and `corpus.txt`) are licensed
+separately under the Creative Commons Attribution 4.0 International licence
+(CC BY 4.0, https://creativecommons.org/licenses/by/4.0/). See
+[DATASET.md](docs/stream1/DATASET.md).
+
 ---
 
 ## Trademark

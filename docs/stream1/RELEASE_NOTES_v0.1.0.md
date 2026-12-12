@@ -41,7 +41,8 @@ every platform.
 | T5 | `b008d2f` | DATASET.md, and the README status line |
 | T6 | `030ff36` | `.zenodo.json` |
 | T6 | `88daf9b` | BUILD_NOTES.md marks open decisions 1, 4 and 7 as resolved |
-| T6 | this commit | These notes. Release date set to 2026-12-12 in `CITATION.cff` and `.zenodo.json` |
+| T6 | `c0cb486` | These notes. Release date set to 2026-12-12 in `CITATION.cff` and `.zenodo.json` |
+| Licence | this commit | `__license__` in `src/cipherrescue/__init__.py` changed from "GPL-3.0" to "Apache-2.0" to match `LICENSE`, `pyproject.toml` and `CITATION.cff`. The README licence section now states that the corpus data files are CC BY 4.0 |
 
 The two remaining `0.1.0.dev0` strings are in historical transcripts in
 BUILD_NOTES.md (lines 274 and 639) and were left as recorded.
@@ -115,8 +116,10 @@ departures from the listed commands: coverage XML went to a scratch path
 rather than `./coverage.xml`, pytest ran with `-p no:cacheprovider`, mypy
 had a cache folder per Python, and each smoke run wrote to
 `stream1-output/smoke-check-<python>`. The pytest lines show its exit code
-and summary line; the full `-v` listing is not pasted. Commits after
-`88daf9b` change only `CITATION.cff`, `.zenodo.json` and this file.
+and summary line; the full `-v` listing is not pasted. `c0cb486` changed
+only `CITATION.cff`, `.zenodo.json` and this file. The licence commit after
+it changes `__license__` in `src/cipherrescue/__init__.py`, so the gates
+were run again on that working tree (output below the first block).
 
 ```text
 == python 3.11.18 at 88daf9b
@@ -178,6 +181,19 @@ Wrote 6 instances across 3 cells.
 exit=0
 6f50abef5335914429a2717df946a5c97c6df66cd3c1f7a6410b5bc83ea616da  stream1-output/smoke-check-3.13/corpus.jsonl
 46640d6517aa9fbc7b8548c6f72779c396366aab691bdb38aca854f479c57030  stream1-output/smoke-check-3.13/corpus.txt
+```
+
+Rerun after the licence change, same commands and environments:
+
+```text
+== python 3.11.18: ruff check exit=0, ruff format 49 files already formatted exit=0,
+   mypy Success: no issues found in 28 source files exit=0,
+   pytest 795 passed, 3 xfailed in 12.88s exit=0, smoke exit=0 (digests as above)
+== python 3.12.3: same results, pytest 795 passed, 3 xfailed in 14.27s
+== python 3.13.18: same results, pytest 795 passed, 3 xfailed in 12.12s
+py3.13.18 corpus.jsonl 88e72a4b53ab7010b4d428aa5c81633b67c982d0b163ad0537382ddc9c47bad2
+py3.13.18 corpus.txt   9e3f7763efc77366a2a1c29f41e99055eb7c1aa4fcc56b5653a68c73154b1f34
+MATCH
 ```
 
 The smoke digests match those pinned by
@@ -242,21 +258,18 @@ through the `thm` label prefix of the `theorem` tcolorbox environment.
 
 ## Open questions
 
-1. `src/cipherrescue/__init__.py` sets `__license__ = "GPL-3.0"`, but
-   `LICENSE`, `pyproject.toml` and `CITATION.cff` say Apache 2.0. Not
-   changed here, as it is outside the release tasks.
-2. Resume refuses a row whose engine-reported objective differs from the
+1. Resume refuses a row whose engine-reported objective differs from the
    cost recomputed from the instance by more than 2e-9. A run containing
    such a genuine row could not be resumed. It did not occur in the
    13,500 rows of the full run or in a separate 1,350-row check on each
    Python.
-3. DATASET.md states the LP-gap limit in terms of the gadget's designed gap
+2. DATASET.md states the LP-gap limit in terms of the gadget's designed gap
    of 0.1, which exists only in the 118 gadget cells. DESIGN.md's
    measurements show AND pairs also open a gap in some adversarial cells
    without a gadget, so "exceeds uniform only where a gadget exists" would
    not hold for the total gap.
-4. Open decisions 2, 3, 5, 6, 8, 9, 10 and 11 in BUILD_NOTES.md remain open.
-5. The software archive and the data set are separate Zenodo records. The
+3. Open decisions 2, 3, 5, 6, 8, 9, 10 and 11 in BUILD_NOTES.md remain open.
+4. The software archive and the data set are separate Zenodo records. The
    GitHub integration, if enabled, archives the code using `.zenodo.json`
    (Apache 2.0). The corpus files go in a separate upload under CC BY 4.0.
 

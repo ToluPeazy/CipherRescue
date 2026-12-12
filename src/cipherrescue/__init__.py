@@ -18,4 +18,4 @@ References:
 
 __version__ = "0.1.0"
 __author__ = "Abiola Tolulope Babatunde"
-__license__ = "GPL-3.0"
+__license__ = "Apache-2.0"
