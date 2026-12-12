@@ -201,6 +201,10 @@ recovery-session data.
 ## How to cite
 
 Babatunde, Abiola Tolulope (2026). *CipherRescue Stream 1 Synthetic SCPR
-Corpus*, version 0.1.0 [Data set]. Zenodo. DOI assigned on deposit.
+Corpus*, version 0.1.0 [Data set]. Zenodo.
+https://doi.org/10.5281/zenodo.25109889
+
+The copy of this file inside the Zenodo deposit was written before the DOI
+was assigned, so its citation ends "DOI assigned on deposit" instead.
 
 ORCID: [0000-0001-7186-1092](https://orcid.org/0000-0001-7186-1092).

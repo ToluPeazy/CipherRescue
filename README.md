@@ -42,7 +42,7 @@ expertise and vendor-specific tooling.
 | Component | Status |
 |-----------|--------|
 | **SCPR diagnostic engine**: LP relaxation and exact ILP (SciPy `linprog`, HiGHS), with Beasley structural reduction | Implemented and tested |
-| **Stream 1 synthetic instance generator**: abstract SCPR instances with planted ground-truth failure modes | Implemented and tested. Corpus v0.1.0 (13,500 instances) prepared for deposit; see [DATASET.md](docs/stream1/DATASET.md). No benchmark results published |
+| **Stream 1 synthetic instance generator**: abstract SCPR instances with planted ground-truth failure modes | Implemented and tested. Corpus v0.1.0 (13,500 instances) deposited on Zenodo, [doi:10.5281/zenodo.25109889](https://doi.org/10.5281/zenodo.25109889); see [DATASET.md](docs/stream1/DATASET.md). No benchmark results published |
 | **Safety layer**: single-use, time-bound backup tokens; backup re-hashed at write time; ddrescue backups accepted only when the mapfile shows every byte recovered | Implemented and tested |
 | **Audit log**: hash-chained, HMAC-keyed with an HKDF subkey | In memory only; persistent storage and DFXML export planned |
 | **Credential handling**: mlock-backed buffers, session keys zeroed on abort | Implemented and tested |
@@ -147,12 +147,12 @@ If you use CipherRescue in your research, please cite:
 **Related Research:**
 
 ```bibtex
-@article{babatunde2025scpr,
+@article{babatunde2026scpr,
   author  = {Babatunde, Abiola Tolulope and England, Matthew and Sadeghimanesh, AmirHosein},
-  title   = {Optimising Cylindrical Algebraic Coverings for use in Satisfiability Modulo
-             Theories by Solving a Set Covering Problem with Reasons},
+  title   = {Optimising Cylindrical Algebraic Coverings for use in {SMT} by Solving a
+             Set Covering Problem with Reasons},
   journal = {Discrete Optimization},
-  year    = {2025},
+  year    = {2026},
   note    = {Submitted},
   url     = {https://arxiv.org/abs/2601.14424}
 }
