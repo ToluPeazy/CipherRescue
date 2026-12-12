@@ -147,12 +147,12 @@ If you use CipherRescue in your research, please cite:
 **Related Research:**
 
 ```bibtex
-@article{babatunde2025scpr,
+@article{babatunde2026scpr,
   author  = {Babatunde, Abiola Tolulope and England, Matthew and Sadeghimanesh, AmirHosein},
-  title   = {Optimising Cylindrical Algebraic Coverings for use in Satisfiability Modulo
-             Theories by Solving a Set Covering Problem with Reasons},
+  title   = {Optimising Cylindrical Algebraic Coverings for use in {SMT} by Solving a
+             Set Covering Problem with Reasons},
   journal = {Discrete Optimization},
-  year    = {2025},
+  year    = {2026},
   note    = {Submitted},
   url     = {https://arxiv.org/abs/2601.14424}
 }

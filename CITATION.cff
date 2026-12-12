@@ -36,10 +36,10 @@ references:
         given-names: Matthew
       - family-names: Sadeghimanesh
         given-names: AmirHosein
-    title: "Optimising Cylindrical Algebraic Coverings for use in Satisfiability Modulo
-      Theories by Solving a Set Covering Problem with Reasons"
+    title: "Optimising Cylindrical Algebraic Coverings for use in SMT by Solving a
+      Set Covering Problem with Reasons"
     journal: "Discrete Optimization"
-    year: 2025
+    year: 2026
     notes: "Submitted"
     url: "https://arxiv.org/abs/2601.14424"
   - type: data
