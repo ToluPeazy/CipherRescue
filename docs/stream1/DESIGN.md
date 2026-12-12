@@ -453,13 +453,19 @@ and regenerates the deterministic archives and summary. A complete row does
 not require another solve. Each kept row must match the regenerated instance:
 exact keys and JSON types, selected IDs drawn from the instance, C1 and C3
 recomputed with AND semantics, the planted cost, and the implications between
-the flags. A row labelled an alternative must be a cover with a finite cost
-no higher than the plant's, and its label must match that cost: cheaper
-only below the planted cost by more than 1e-9, equal otherwise. A row
-labelled an engine error is refused when it is a cover no dearer than the
-plant whose stored objective matches its cost within 4e-10, because
-evaluate would have labelled it an alternative. `planted_overlap` must equal
-the recomputed overlap, and `phase` must be one of the engine's four phases.
+the flags. Results store objectives to nine places, which moves them by at most
+5e-10, so resume applies evaluate's 1e-9 objective test with that margin. A
+row labelled an alternative, or certified, must be a cover no dearer than
+the plant whose stored objective is within 1.5e-9 of its cost. An
+alternative's label must match that cost: cheaper only below the planted
+cost by more than 1e-9, equal otherwise. A row labelled an engine error is
+refused when it is a cover no dearer than the plant whose stored objective
+matches its cost within 4e-10, because evaluate would have labelled it an
+alternative. Between 4e-10 and 1.5e-9 either label is accepted, since the
+rounding hides which one evaluate gave. `planted_overlap` must equal the
+recomputed overlap, and `phase` must be one of the engine's four phases. A
+solve that reports any other phase stops the run before its row is
+written, so the run can still be resumed.
 A row that fails is refused with an error rather than repaired.
 The solver's own outputs, its phase, LP bound and wall time, cannot be
 recomputed without solving again. A deliberate edit to them that keeps the

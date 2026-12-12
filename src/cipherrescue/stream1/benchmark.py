@@ -59,9 +59,12 @@ _CHEAPER = "cheaper_alternative"
 _EQUAL = "equal_cost_alternative"
 _ERROR = "solver or engine error"
 _LABELS = {_CHEAPER: "c3_cheaper", _EQUAL: "c3_equal_cost", _ERROR: "c3_error"}
-# A stored objective this close to the recomputed cost was within _TOL before
-# nine-place rounding, which moves it by at most 5e-10.
+# Results store objectives to nine places, which moves them by at most 5e-10,
+# so resume can only bound what evaluate saw. A stored objective within
+# _CLEARLY_EQUAL of the recomputed cost matched it within _TOL before
+# rounding. One further than _ROUNDED_TOL did not.
 _CLEARLY_EQUAL = _TOL - 6e-10
+_ROUNDED_TOL = _TOL + 5e-10
 
 
 def evaluate(
@@ -244,7 +247,12 @@ def _check_saved(row: dict[str, object], sample: Sample) -> None:
         or row["planted_overlap"] != len(names & truth)
         or (
             classification in (_CHEAPER, _EQUAL)
-            and (not c1 or objective is None or cost > expected + _TOL)
+            and (
+                not c1
+                or objective is None
+                or cost > expected + _TOL
+                or abs(objective - cost) > _ROUNDED_TOL
+            )
         )
         or (
             classification in (_CHEAPER, _EQUAL)
@@ -265,6 +273,12 @@ def _check_saved(row: dict[str, object], sample: Sample) -> None:
         raise ValueError("Invalid certification of a non-exact solver phase")
     if row["certified"] and not (c1 and classification != _ERROR):
         raise ValueError("Invalid certification of a non-covering or wrong answer")
+    if (
+        row["certified"]
+        and objective is not None
+        and (cost > expected + _TOL or abs(objective - cost) > _ROUNDED_TOL)
+    ):
+        raise ValueError("Invalid certification of an answer evaluate rejects")
     if row["certified"] and any(row[key] is None for key in _NULLABLE):
         raise ValueError("Invalid certification without a finite cost and bound")
     if objective is None or bound is None:
@@ -307,6 +321,9 @@ def _result(
     start = perf_counter()
     solution = solver.solve(sample.instance)
     elapsed = perf_counter() - start
+    # Resume refuses a phase outside _PHASES, so never journal one.
+    if solution.solver_phase not in _PHASES:
+        raise ValueError("Unknown solver phase in result")
     row = {
         **identity,
         **evaluate(solution, sample.ground_truth),
@@ -369,8 +386,6 @@ def run(
                 row = _result(journal, solver, cell_id, sample)
                 for key in counts:
                     counts[key] += int(row[key] is True)
-                if row["phase"] not in phases:
-                    raise ValueError("Unknown solver phase in result")
                 phases[str(row["phase"])] += 1
                 if row["c3_classification"] is not None:
                     labels[str(row["c3_classification"])] += 1
