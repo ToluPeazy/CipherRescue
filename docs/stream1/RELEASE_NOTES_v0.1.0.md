@@ -21,7 +21,7 @@ Branch `release/stream1-v0.1.0`, from main at
 | --- | --- | --- |
 | `corpus.jsonl` | 49,075,578 | `88e72a4b53ab7010b4d428aa5c81633b67c982d0b163ad0537382ddc9c47bad2` |
 | `corpus.txt` | 40,708,892 | `9e3f7763efc77366a2a1c29f41e99055eb7c1aa4fcc56b5653a68c73154b1f34` |
-| `DATASET.md` | 8,918 | `6fff464742ea7be2525df098914228bcccb992d69cfebb08aebb911db6f6028b` |
+| `DATASET.md` | 9,696 | `4cfb69d44a2c5435759ad6e807e6b4d6b198dde0ad6bbd1ee975be7a0ae5428f` |
 
 The `DATASET.md` digest is for the file with LF line endings, as committed.
 A Windows checkout with `core.autocrlf` gives CRLF and a different digest;
@@ -43,7 +43,8 @@ every platform.
 | T6 | `88daf9b` | BUILD_NOTES.md marks open decisions 1, 4 and 7 as resolved |
 | T6 | `c0cb486` | These notes. Release date set to 2026-12-12 in `CITATION.cff` and `.zenodo.json` |
 | Licence | `887a39d` | `__license__` in `src/cipherrescue/__init__.py` changed from "GPL-3.0" to "Apache-2.0" to match `LICENSE`, `pyproject.toml` and `CITATION.cff`. The README licence section now states that the corpus data files are CC BY 4.0 |
-| Review | this commit | DATASET.md gives `shasum -a 256` for macOS beside `sha256sum` for Linux (review comment on the pull request) |
+| Review | `0d4e680` | DATASET.md gives `shasum -a 256` for macOS beside `sha256sum` for Linux |
+| Review | next two commits | Resume holds alternative and certified rows to evaluate's objective test, allowing only the 5e-10 of nine-place rounding. A solve with an unknown phase stops before its row is written. A new test runs every C3 class through `summary.csv`. DATASET.md separates the target density from the measured one and states that the corpus is plain CC BY 4.0 and not the specification's community SCPR Benchmark Dataset |
 
 The two remaining `0.1.0.dev0` strings are in historical transcripts in
 BUILD_NOTES.md (lines 274 and 639) and were left as recorded.
@@ -197,6 +198,23 @@ py3.13.18 corpus.txt   9e3f7763efc77366a2a1c29f41e99055eb7c1aa4fcc56b5653a68c731
 MATCH
 ```
 
+After the review fixes, same commands and environments:
+
+```text
+== python 3.11.18: ruff, format (49 files), mypy (28 files) clean;
+   800 passed, 3 xfailed in 12.71s; smoke exit=0 (digests as above)
+== python 3.12.3: same results, 800 passed, 3 xfailed in 14.21s
+== python 3.13.18: same results, 800 passed, 3 xfailed in 10.11s
+benchmark.py 98%, _run_files.py 99%, TOTAL 93% (1,885 statements)
+py3.12.3 corpus.jsonl 88e72a4b53ab7010b4d428aa5c81633b67c982d0b163ad0537382ddc9c47bad2
+py3.12.3 corpus.txt   9e3f7763efc77366a2a1c29f41e99055eb7c1aa4fcc56b5653a68c73154b1f34
+MATCH
+```
+
+A resume of the 13,500-row full run under the stricter checks accepted
+every row without solving (14 s) and left `results.jsonl`, `summary.csv`
+and both corpus files byte-identical.
+
 The smoke digests match those pinned by
 `test_run_writes_the_published_corpus_under_manifest_schema_2`.
 
@@ -270,9 +288,18 @@ through the `thm` label prefix of the `theorem` tcolorbox environment.
    without a gadget, so "exceeds uniform only where a gadget exists" would
    not hold for the total gap.
 3. Open decisions 2, 3, 5, 6, 8, 9, 10 and 11 in BUILD_NOTES.md remain open.
+   The review also asked for a lock against two processes resuming one
+   folder. The runner assumes a single writer (DESIGN.md), and a lock that
+   works on Windows and POSIX was left for a later change.
 4. The software archive and the data set are separate Zenodo records. The
    GitHub integration, if enabled, archives the code using `.zenodo.json`
    (Apache 2.0). The corpus files go in a separate upload under CC BY 4.0.
+5. The specification gives its community SCPR Benchmark Dataset "CC-BY-4.0
+   with additional terms". Section 2(a)(5)(C) of CC BY 4.0 bars anyone
+   passing the material on from imposing further terms, and a licence with
+   extra restrictions is no longer plain CC BY 4.0. That wording needs a
+   decision, ideally with your institution's guidance, before that dataset
+   exists. It does not affect this corpus.
 
 ## Checklist
 

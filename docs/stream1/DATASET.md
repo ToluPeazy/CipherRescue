@@ -51,7 +51,13 @@ coordinates.
 
 Density counts each signal–reason incidence of the instance once and measures
 the share of possible incidences beyond one per signal:
-`D = (I − n) / (n × (r − 1))`. The same D means more extra incidences per
+`D = (I − n) / (n × (r − 1))`. The `density` stored in each record's `cell`
+object is the target level, not this measured value. The generator adds
+`d × n × (r − 1)` extra incidences rounded to a whole number (halves round
+up), so the measured D can differ from the target by up to
+`0.5 / (n × (r − 1))`, at most 1/60 on this grid. For example, n = 5,
+r = 14 and d = 0.35 give 22.75, rounded to 23 extra incidences, and a
+measured D of 23/65 ≈ 0.353846. The same D means more extra incidences per
 signal at larger r, so compare densities within one r. Uniform costs are
 drawn on [0.5, 2]. Gaussian costs have mean 1.25 and standard deviation 0.3,
 floored at 0.000001. Adversarial cells give every planted reason cost 1.0
@@ -182,9 +188,15 @@ so the SciPy and NumPy versions affect the solver output but not the corpus.
 ## Licence
 
 The data files `corpus.jsonl` and `corpus.txt` are released under the
-Creative Commons Attribution 4.0 International licence (CC BY 4.0). The
-CipherRescue code that generates them is released under the Apache License
-2.0.
+Creative Commons Attribution 4.0 International licence (CC BY 4.0), with no
+additional terms. The CipherRescue code that generates them is released
+under the Apache License 2.0.
+
+This synthetic corpus is not the "SCPR Benchmark Dataset" in the Licensing
+Strategy section of the CipherRescue specification. That planned dataset is
+built from anonymised feature vectors contributed by recovery sessions, and
+the specification gives it additional terms. This corpus contains no
+recovery-session data.
 
 ## How to cite
 
