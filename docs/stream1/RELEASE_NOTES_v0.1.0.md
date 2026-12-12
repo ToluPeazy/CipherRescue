@@ -16,7 +16,9 @@ through pull request #7.
   Deposit files table below gives their digests. The repository copy of
   `DATASET.md` has changed since (it now cites the DOI), so its digest no
   longer matches the archived file.
-- Windows check, run on the merged commit:
+- Windows check, run on the merged commit `6830402` before the DOI was
+  added. The `DATASET.md` digest below is therefore that of the copy at
+  tag `v0.1.0`, the archived file, not of the current repository copy:
 
   ```text
   Get-FileHash stream1-output/win-check/corpus.jsonl, stream1-output/win-check/corpus.txt -Algorithm SHA256
